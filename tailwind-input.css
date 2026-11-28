@@ -3,137 +3,60 @@
 @tailwind utilities;
 
 @layer base {
-  * { -webkit-font-smoothing: antialiased; }
-  html, body { background: #09090b; }
-  /* Évite qu'un mot/chiffre trop long fasse déborder une carte sur mobile */
-  body { overflow-wrap: anywhere; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { background: #fafafa; overflow-wrap: anywhere; }
+  button { -webkit-tap-highlight-color: transparent; }
+  svg.icon { width: 16px; height: 16px; flex: none; }
 }
 
 @layer components {
-  .bg-grid {
-    background-image: radial-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-    background-size: 28px 28px;
-  }
-  .card {
-    background: rgba(24, 24, 27, 0.55);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(39, 39, 42, 0.9);
-  }
-  .card-hover {
-    transition: border-color .2s ease, transform .2s ease;
-  }
-  @media (hover: hover) {
-    .card-hover:hover {
-      border-color: rgba(63, 63, 70, 0.9);
-      transform: translateY(-1px);
-    }
-  }
-  .chip { font-variant-numeric: tabular-nums; }
-  .glow-gradient-text {
-    background: linear-gradient(90deg, #a5f3fc 0%, #86efac 50%, #bef264 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
-  .gauge-seg { transition: width .6s cubic-bezier(.22, 1, .36, 1); }
+  .wrap { @apply max-w-6xl mx-auto px-4 sm:px-6; }
+  .panel { @apply bg-white border border-zinc-200 rounded-xl; }
+  .logo-mark { @apply inline-block w-5 h-5 rounded-md bg-blue-600; box-shadow: inset -6px -6px 0 0 rgba(255,255,255,.28); }
 
-  /* Ces 3 classes étaient utilisées dans le HTML sans jamais avoir été définies. */
-  .badge-pulse { animation: badgePulse 2s ease-in-out infinite; }
-  .fade-in { animation: fadeIn .18s ease-out; }
-  .scrollbar-thin { scrollbar-width: thin; }
-  .scrollbar-thin::-webkit-scrollbar { width: 8px; height: 8px; }
-  .scrollbar-thin::-webkit-scrollbar-thumb {
-    background: rgba(82, 82, 91, 0.7);
-    border-radius: 9999px;
-  }
-  .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
-}
+  .nav-link { @apply px-3 py-1.5 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition; }
+  .nav-link[aria-current="page"] { @apply text-zinc-900 bg-zinc-100 font-medium; }
 
-@keyframes badgePulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+  .btn { @apply inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-sm font-medium transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed; }
+  .btn-primary { @apply bg-blue-600 text-white hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600; }
+  .btn-secondary { @apply bg-white text-zinc-800 border border-zinc-300 hover:bg-zinc-50; }
+  .btn-ghost { @apply text-zinc-600 hover:bg-zinc-100; }
+  .btn-icon { @apply inline-flex items-center justify-center w-9 h-9 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition; }
+  .btn-icon-sm { @apply inline-flex items-center justify-center w-8 h-8 rounded-md text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition; }
 
-/* iOS Safari zoome sur la page dès qu'un champ a une police < 16 px. On force
-   donc 16 px sur tous les contrôles de formulaire aux largeurs téléphone —
-   c'est la seule parade fiable, `maximum-scale` étant ignoré (et nuisible à
-   l'accessibilité). */
-@media (max-width: 767px) {
-  input,
-  select,
-  textarea {
-    font-size: 16px !important;
-  }
-}
+  /* 16 px minimum : en dessous, Safari iOS zoome à chaque focus. */
+  .field { @apply block w-full h-10 px-3 rounded-lg border border-zinc-300 bg-white text-base sm:text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition; }
+  .field-sm { @apply h-9; }
+  .field:disabled { @apply bg-zinc-50 text-zinc-500; }
+  .field-label { @apply block text-sm font-medium text-zinc-700 mb-1.5; }
 
+  .chip { @apply h-10 px-3 rounded-lg border border-zinc-200 bg-white text-sm text-zinc-700 hover:border-zinc-400 transition tabular-nums; }
+  .chip[aria-pressed="true"] { @apply border-blue-600 bg-blue-50 text-blue-700; }
 
-/* Plein écran simulé : iOS refuse requestFullscreen sur autre chose qu'une
-   vidéo. Sans cela, sur téléphone, le même glissement fait défiler la page ET
-   tourner la carte — et c'est la page qui gagne. */
-.jeu-plein {
-  position: fixed !important;
-  inset: 0 !important;
-  z-index: 60 !important;
-  height: 100dvh !important;
-  max-height: 100dvh !important;
-  border-radius: 0 !important;
-  margin: 0 !important;
-}
+  .segmented { @apply grid grid-cols-2 p-1 h-10 rounded-lg bg-zinc-100; }
+  .segmented > button { @apply rounded-md text-sm text-zinc-600 transition; }
+  .segmented > button[aria-checked="true"] { @apply bg-white text-zinc-900 font-medium shadow-sm; }
 
+  .tag { @apply inline-flex items-center h-5 px-2 rounded-full bg-zinc-100 text-[11px] font-medium text-zinc-600; }
+  .tag-blue { @apply bg-blue-50 text-blue-700; }
 
-/* ===========================================================================
-   Habillage des panneaux du jeu.
-   Le verre dépoli gris de l'application ne collait pas avec un décor de pierre
-   et de bois : deux univers posés l'un sur l'autre. Ces panneaux reprennent la
-   matière du jeu — pierre chaude, liseré doré, ombre portée franche — pour
-   qu'ils se lisent comme faisant partie de la carte, pas collés dessus.
-   =========================================================================== */
-.jeu-panneau {
-  background:
-    linear-gradient(180deg, rgba(63,50,38,0.94) 0%, rgba(41,32,25,0.96) 100%);
-  border: 1px solid rgba(214,178,116,0.38);
-  box-shadow:
-    0 18px 40px -18px rgba(0,0,0,0.85),
-    inset 0 1px 0 rgba(255,236,199,0.14),
-    inset 0 -1px 0 rgba(0,0,0,0.35);
-  backdrop-filter: blur(10px);
-}
-.jeu-panneau-clair {
-  background:
-    linear-gradient(180deg, rgba(78,63,47,0.92) 0%, rgba(54,43,33,0.94) 100%);
-  border: 1px solid rgba(214,178,116,0.30);
-  box-shadow: 0 10px 24px -12px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,236,199,0.10);
-  backdrop-filter: blur(8px);
-}
-/* Le bandeau de consigne garde sa couleur propre : c'est la voix du jeu, elle
-   doit se distinguer de la pierre sans jurer avec. */
-.jeu-consigne {
-  background: linear-gradient(180deg, rgba(72,60,104,0.92) 0%, rgba(48,40,74,0.94) 100%);
-  border: 1px solid rgba(178,166,255,0.42);
-  box-shadow: 0 14px 32px -16px rgba(0,0,0,0.8), inset 0 1px 0 rgba(226,220,255,0.16);
-  backdrop-filter: blur(10px);
-}
-.jeu-titre {
-  font-variant: small-caps;
-  letter-spacing: 0.03em;
-  color: #f0dcb4;
-}
-.jeu-bouton {
-  background: linear-gradient(180deg, rgba(120,96,64,0.85), rgba(84,66,44,0.9));
-  border: 1px solid rgba(214,178,116,0.40);
-  color: #f5e9d2;
-  transition: background .15s ease, transform .08s ease;
-}
-.jeu-bouton:hover:not(:disabled) { background: linear-gradient(180deg, rgba(146,118,78,0.95), rgba(104,82,54,0.95)); }
-.jeu-bouton:active:not(:disabled) { transform: scale(.975); }
-.jeu-bouton:disabled { opacity: .45; cursor: not-allowed; }
-.jeu-bouton-guerre {
-  background: linear-gradient(180deg, rgba(150,58,58,0.9), rgba(104,36,36,0.92));
-  border-color: rgba(240,140,140,0.45);
-  color: #ffe4e4;
+  .kpi-label { @apply text-xs font-medium text-zinc-500 truncate; }
+  .kpi-value { @apply text-lg sm:text-2xl font-semibold mt-1 tabular-nums tracking-tight; }
+  .kpi-sub { @apply hidden sm:block text-xs text-zinc-500 mt-1; }
+  .stat { @apply rounded-lg bg-zinc-50 px-3 py-2.5; }
+  .stat dt { @apply text-xs text-zinc-500; }
+  .stat dd { @apply font-semibold mt-0.5 tabular-nums; }
+
+  .notice { @apply rounded-lg px-4 py-3 text-sm; }
+  .notice-danger { @apply bg-red-50 text-red-800 border border-red-200; }
+
+  .modal { @apply fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4; }
+  .modal-backdrop { @apply absolute inset-0 bg-zinc-900/40; }
+  .modal-panel { @apply relative w-full sm:max-w-xl bg-white rounded-t-2xl sm:rounded-xl shadow-xl flex flex-col max-h-[92dvh]; }
+  .modal-head { @apply flex items-center justify-between px-5 h-14 border-b border-zinc-200 flex-none; }
+  .modal-body { @apply px-5 py-5 overflow-y-auto; }
+  .modal-foot { @apply flex items-center justify-end gap-2 px-5 py-3 border-t border-zinc-200 flex-none pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3; }
+
+  .row { @apply flex items-center gap-4 px-5 py-3 border-b border-zinc-100 last:border-b-0; }
+  .empty { @apply px-5 py-12 text-center text-sm text-zinc-500; }
 }
