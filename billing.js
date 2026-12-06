@@ -226,3 +226,60 @@ export function forecast(clients, entries, year, month, today = new Date()) {
     elapsed, remaining, workdays: days.length, hoursPerDay, nessy,
   };
 }
+
+// =============================================================
+// Lignes de facture d'un client pour un mois (à recopier dans Dexxter)
+// -------------------------------------------------------------
+// La somme des lignes est toujours égale au montant du mois (monthSummary) :
+// pour Nessy, l'écart éventuel avec le minimum garanti devient une ligne
+// « complément ».
+// =============================================================
+const r2 = (n) => Math.round(n * 100) / 100;
+
+export function invoiceLines(client, entries, monthLabel, { detail = false } = {}) {
+  const list = entries.filter((e) => e.clientId === client.id).slice()
+    .sort((a, b) => toTime(a.date) - toTime(b.date));
+  const lines = [];
+  const hourly = list.filter((e) => !isFlat(e));
+  const flats = list.filter(isFlat);
+  const day = (v) => { const d = asDate(v); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`; };
+
+  if (detail) {
+    for (const e of hourly) {
+      const qty = (e.billedMinutes || 0) / 60;
+      lines.push({ label: `${day(e.date)} — ${e.description || 'Prestation'}`, qty, unit: 'h', price: Number(e.rate) || 0, amount: r2(qty * (Number(e.rate) || 0)) });
+    }
+  } else {
+    const byRate = new Map();
+    for (const e of hourly) {
+      const k = Number(e.rate) || 0;
+      byRate.set(k, (byRate.get(k) || 0) + (e.billedMinutes || 0));
+    }
+    const several = byRate.size > 1;
+    for (const [rate, min] of [...byRate].sort((a, b) => b[0] - a[0])) {
+      const qty = min / 60;
+      lines.push({ label: `Prestations — ${monthLabel}${several ? ` (tarif ${String(rate).replace('.', ',')} €/h)` : ''}`, qty, unit: 'h', price: rate, amount: r2(qty * rate) });
+    }
+  }
+  for (const e of flats) {
+    lines.push({ label: detail ? `${day(e.date)} — ${e.description || 'Forfait'}` : (e.description || 'Forfait'), qty: 1, unit: 'forfait', price: Number(e.flatPrice), amount: r2(Number(e.flatPrice)) });
+  }
+
+  const total = r2(monthSummary([client], list).rows[0]?.amount || 0);
+  const diff = r2(total - lines.reduce((s, l) => s + l.amount, 0));
+  if (diff > 0.004) {
+    lines.push({
+      label: client.contract === CONTRACT_NESSY ? `Complément au minimum garanti mensuel — ${monthLabel}` : 'Ajustement',
+      qty: 1, unit: 'forfait', price: diff, amount: diff, topUp: true,
+    });
+  }
+  return { lines, total, entries: list };
+}
+
+function asDate(v) {
+  if (v instanceof Date) return v;
+  if (v && typeof v.toDate === 'function') return v.toDate();
+  if (v && typeof v.seconds === 'number') return new Date(v.seconds * 1000);
+  return new Date(v);
+}
+const toTime = (v) => asDate(v).getTime();

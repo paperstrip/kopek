@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-06-04';
+} from './firebase-config.js?v=2026-12-06-05';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -25,7 +25,8 @@ import {
   monthSummary,
   nessyInvoice,
   forecast,
-} from './billing.js?v=2026-12-06-04';
+  invoiceLines,
+} from './billing.js?v=2026-12-06-05';
 
 // =============================================================
 // Données
@@ -40,6 +41,8 @@ import {
 // =============================================================
 const COL_CLIENTS = 'kopek_clients';
 const COL_ENTRIES = 'kopek_entries';
+const COL_SETTINGS = 'kopek_settings';   // { userId, name, company, vat, address, email }
+const COL_INVOICES = 'kopek_invoices';   // { userId, clientId, month, amount, reference, invoicedAt }
 
 const STATE = {
   user: null,
@@ -50,6 +53,8 @@ const STATE = {
   month: new Date().getMonth(),
   view: 'dashboard',
   filter: '',
+  settings: null,
+  invoices: new Map(),
   search: '',
 };
 
@@ -124,6 +129,7 @@ const ICONS = {
   x: 'M18 6 6 18M6 6l12 12',
   alert: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM12 8v4M12 16h.01',
   archive: 'M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4',
+  receipt: 'M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1ZM16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8M12 17.5v-11',
   restore: 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5',
 };
 function icon(name) {
@@ -249,6 +255,7 @@ function teardown() {
   unsubs = [];
   clearTimeout(watchdog);
   STATE.clients = []; STATE.entries = []; STATE.clientsLoaded = false;
+  STATE.settings = null; STATE.invoices = new Map();
 }
 
 function subscribe() {
@@ -280,6 +287,18 @@ function subscribe() {
     STATE.entries = list;
     render();
   }, (err) => { reported = true; showError('Lecture des prestations impossible', err); }));
+
+  unsubs.push(onSnapshot(query(collection(db, COL_SETTINGS), where('userId', '==', uid)), (snap) => {
+    snap.forEach((d) => { STATE.settings = d.data(); });
+  }, (err) => showError('Lecture des coordonnées impossible', err)));
+
+  unsubs.push(onSnapshot(query(collection(db, COL_INVOICES), where('userId', '==', uid)), (snap) => {
+    const m = new Map();
+    snap.forEach((d) => m.set(d.id, { id: d.id, ...d.data() }));
+    STATE.invoices = m;
+    render();
+    if (!$('#invoice-modal').classList.contains('hidden')) renderInvoice();
+  }, (err) => showError('Lecture des factures impossible', err)));
 }
 
 function sortClients(list) {
@@ -478,18 +497,24 @@ function renderByClient(summary) {
   const box = $('#by-client');
   $('#by-client-count').textContent = summary.rows.length ? `${summary.rows.length} client${summary.rows.length > 1 ? 's' : ''}` : '';
   if (!summary.rows.length) { box.innerHTML = '<div class="empty">Rien à facturer ce mois.</div>'; return; }
-  box.innerHTML = summary.rows.map((r) => `
-    <button class="row w-full text-left hover:bg-zinc-50 transition ${STATE.filter === r.client.id ? 'bg-blue-50/60' : ''}" data-filter-client="${esc(r.client.id)}" title="Afficher uniquement ses prestations">
+  box.innerHTML = summary.rows.map((r) => {
+    const st = invoiceStatus(r.client.id, r.amount, r.billedMinutes);
+    const tag = st ? (st.changed ? '<span class="tag bg-amber-50 text-amber-800">Facturé · modifié depuis</span>' : '<span class="tag bg-emerald-50 text-emerald-800">Facturé</span>') : '';
+    return `<div class="row gap-2 ${STATE.filter === r.client.id ? 'bg-blue-50/60' : ''}">
+    <button class="flex-1 min-w-0 flex items-center gap-4 text-left" data-filter-client="${esc(r.client.id)}" title="Afficher uniquement ses prestations">
       <span class="dot" style="background:${clientColor(r.client)}"></span>
       <div class="flex-1 min-w-0">
-        <div class="font-medium truncate">${esc(r.client.name)}</div>
+        <div class="font-medium truncate flex items-center gap-2"><span class="truncate">${esc(r.client.name)}</span>${tag}</div>
         <div class="text-xs text-zinc-500">${[r.billedMinutes ? HOURS(r.billedMinutes) : '', REAL(r.realHourly, r.billedMinutes), `${r.count} prestation${r.count > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}</div>
       </div>
       <div class="text-right flex-none">
         <div class="font-semibold tabular-nums">${EUR(r.amount)}</div>
         ${projectedFor(r.client.id)}
       </div>
-    </button>`).join('') + `
+    </button>
+    <button class="btn btn-secondary h-8 px-2.5 text-xs flex-none" data-invoice="${esc(r.client.id)}" title="Préparer la facture et le relevé" aria-label="Facturer ${esc(r.client.name)}">Facturer</button>
+  </div>`;
+  }).join('') + `
     <div class="row bg-zinc-50 rounded-b-xl">
       <div class="flex-1 text-sm font-medium text-zinc-600">Total</div>
       <div class="text-right">
@@ -497,6 +522,7 @@ function renderByClient(summary) {
         ${FC.status === 'ok' ? `<div class="text-xs text-zinc-500 tabular-nums">prévu ${EUR(FC.total, 0)}</div>` : ''}
       </div>
     </div>`;
+  $$('[data-invoice]', box).forEach((b) => b.addEventListener('click', () => openInvoice(b.dataset.invoice)));
   $$('[data-filter-client]', box).forEach((b) => b.addEventListener('click', () => {
     STATE.filter = STATE.filter === b.dataset.filterClient ? '' : b.dataset.filterClient;
     render();
@@ -875,6 +901,235 @@ function bindQuick() {
 }
 
 // =============================================================
+// Préparer la facture (lignes pour Dexxter) et relevé de prestations
+// =============================================================
+const ymKey = () => `${STATE.year}-${String(STATE.month + 1).padStart(2, '0')}`;
+const invoiceKey = (clientId) => `${clientId}_${ymKey()}`;
+const monthLabel = () => `${MONTHS[STATE.month].toLowerCase()} ${STATE.year}`;
+const INV = { clientId: null, mode: 'group' };
+
+// Une facture est « dépassée » si le montant OU les heures ont changé depuis :
+// sous le minimum Nessy, une heure de plus ne change pas le montant mais
+// change bien la ligne de facture.
+function invoiceStatus(clientId, amount, minutes) {
+  const rec = STATE.invoices.get(invoiceKey(clientId));
+  if (!rec) return null;
+  const changed = Math.abs((rec.amount || 0) - amount) > 0.004 || (rec.minutes != null && rec.minutes !== minutes);
+  return { ...rec, changed };
+}
+const billedOf = (inv) => inv.entries.reduce((s, e) => s + (isFlat(e) ? 0 : e.billedMinutes || 0), 0);
+
+async function copyText(text, el) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Contexte où l'API presse-papier est refusée : méthode historique.
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch { /* rien */ }
+    ta.remove();
+  }
+  if (el) { el.classList.add('copied'); setTimeout(() => el.classList.remove('copied'), 900); }
+  toast(`Copié : ${text.length > 40 ? text.slice(0, 40) + '…' : text}`);
+}
+
+const qtyText = (l) => (l.unit === 'h' ? FR(l.qty) : '1');
+const plain = (n) => FR(n);   // « 1 234,50 » — Dexxter est en français
+
+function openInvoice(clientId) {
+  INV.clientId = clientId;
+  const c = getClient(clientId);
+  INV.mode = isNessy(c) ? 'group' : (store('kopek_invoice_mode') || 'group');
+  $('#invoice-title').textContent = `Facture ${c ? c.name : ''} · ${MONTHS[STATE.month]} ${STATE.year}`;
+  $('#invoice-ref').value = STATE.invoices.get(invoiceKey(clientId))?.reference || '';
+  renderInvoice();
+  openModal('#invoice-modal');
+}
+
+function currentInvoice() {
+  const c = getClient(INV.clientId);
+  if (!c) return null;
+  return invoiceLines(c, monthEntries(), monthLabel(), { detail: INV.mode === 'detail' });
+}
+
+function renderInvoice() {
+  const c = getClient(INV.clientId);
+  const inv = currentInvoice();
+  if (!c || !inv) return;
+  $$('#invoice-mode [data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === INV.mode)));
+  $('#invoice-mode').classList.toggle('hidden', isNessy(c));
+
+  $('#invoice-lines').innerHTML = inv.lines.length ? inv.lines.map((l, i) => `
+    <div class="px-4 py-3">
+      <button type="button" class="copy font-medium block w-full" data-copy="${i}:label">${esc(l.label)}</button>
+      <div class="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-zinc-600 tabular-nums">
+        <span>Qté <button type="button" class="copy text-zinc-900" data-copy="${i}:qty">${qtyText(l)}</button> ${l.unit === 'h' ? 'h' : ''}</span>
+        <span>Prix unitaire <button type="button" class="copy text-zinc-900" data-copy="${i}:price">${plain(l.price)}</button> €</span>
+        <span class="ml-auto font-semibold text-zinc-900">${EUR(l.amount)}</span>
+      </div>
+      ${l.topUp ? '<p class="text-xs text-zinc-500 mt-1">Écart entre les heures prestées et le minimum garanti de 3 500 € HTVA prévu au contrat.</p>' : ''}
+    </div>`).join('') : '<div class="empty">Aucune prestation ce mois.</div>';
+  $('#invoice-total').textContent = EUR(inv.total);
+
+  $$('#invoice-lines [data-copy]').forEach((b) => b.addEventListener('click', () => {
+    const [i, f] = b.dataset.copy.split(':');
+    const l = inv.lines[+i];
+    copyText(f === 'label' ? l.label : f === 'qty' ? qtyText(l) : plain(l.price), b);
+  }));
+
+  const st = invoiceStatus(c.id, inv.total, billedOf(inv));
+  const now = new Date();
+  const running = STATE.year === now.getFullYear() && STATE.month === now.getMonth();
+  let html = '';
+  if (st) {
+    const when = toDate(st.invoicedAt)?.toLocaleDateString('fr-BE', { day: 'numeric', month: 'long' }) || '';
+    html = st.changed
+      ? `<div class="notice bg-amber-50 text-amber-900 border border-amber-200">Marqué facturé le ${esc(when)} pour ${EUR(st.amount)}${st.minutes != null ? ` (${HOURS(st.minutes)})` : ''}, mais les prestations ont changé depuis : maintenant ${EUR(inv.total)} (${HOURS(billedOf(inv))}).</div>`
+      : `<div class="notice bg-emerald-50 text-emerald-900 border border-emerald-200">Facturé le ${esc(when)}${st.reference ? ` · facture ${esc(st.reference)}` : ''}.</div>`;
+  } else if (running) {
+    html = '<div class="notice bg-zinc-50 text-zinc-700 border border-zinc-200">Le mois n\'est pas terminé : les montants peuvent encore évoluer.</div>';
+  }
+  $('#invoice-status').innerHTML = html;
+  $('#invoice-mark').textContent = st ? (st.changed ? 'Mettre à jour « facturé »' : 'Enregistrer') : 'Marquer comme facturé';
+  $('#invoice-unmark').classList.toggle('hidden', !st);
+}
+
+function markInvoiced() {
+  const inv = currentInvoice();
+  if (!inv) return;
+  const id = invoiceKey(INV.clientId);
+  const prev = STATE.invoices.get(id);
+  const data = {
+    userId: STATE.user.uid, clientId: INV.clientId, month: ymKey(), amount: inv.total, minutes: billedOf(inv),
+    reference: $('#invoice-ref').value.trim(), invoicedAt: prev?.invoicedAt || new Date(),
+  };
+  background(setDoc(doc(db, COL_INVOICES, id), { ...data, invoicedAt: prev?.invoicedAt || Timestamp.fromDate(new Date()) }), 'Enregistrement du statut « facturé » impossible');
+  STATE.invoices.set(id, { id, ...data });
+  render();
+  closeModals();
+  toast('Marqué comme facturé');
+}
+function unmarkInvoiced() {
+  const id = invoiceKey(INV.clientId);
+  background(deleteDoc(doc(db, COL_INVOICES, id)), 'Annulation du statut impossible');
+  STATE.invoices.delete(id);
+  render();
+  renderInvoice();
+  toast('Statut « facturé » retiré');
+}
+
+function copyAllLines() {
+  const inv = currentInvoice();
+  if (!inv) return;
+  const text = inv.lines.map((l) => [l.label, qtyText(l), plain(l.price), plain(l.amount)].join('\t')).join('\n')
+    + `\nTotal HTVA\t\t\t${plain(inv.total)}`;
+  copyText(text, null);
+}
+
+/** Relevé de prestations : page dédiée, imprimée ou enregistrée en PDF par le navigateur. */
+function printStatement() {
+  const c = getClient(INV.clientId);
+  const inv = currentInvoice();
+  if (!c || !inv) return;
+  const me = STATE.settings || {};
+  const lines = (s) => esc(s || '').replace(/\n/g, '<br>');
+  const hourly = inv.entries.filter((e) => !isFlat(e));
+  const billed = hourly.reduce((s, e) => s + (e.billedMinutes || 0), 0);
+  const real = hourly.reduce((s, e) => s + (e.minutes || 0), 0);
+  const topUp = inv.lines.find((l) => l.topUp);
+  const fmt = (v) => toDate(v)?.toLocaleDateString('fr-BE', { day: '2-digit', month: '2-digit', year: 'numeric' }) || '';
+  $('#print-sheet').innerHTML = `
+    <div style="display:flex;justify-content:space-between;gap:24px;margin-bottom:28px">
+      <div>
+        <div style="font-size:13pt;font-weight:600">${esc(me.company || me.name || '')}</div>
+        ${me.company && me.name ? `<div>${esc(me.name)}</div>` : ''}
+        ${me.address ? `<div>${lines(me.address)}</div>` : ''}
+        ${me.vat ? `<div>${esc(me.vat)}</div>` : ''}
+        ${me.email ? `<div>${esc(me.email)}</div>` : ''}
+      </div>
+      <div style="text-align:right">
+        <div style="font-size:9pt;color:#71717a">Client</div>
+        <div style="font-weight:600">${esc(c.name)}</div>
+        ${c.address ? `<div>${lines(c.address)}</div>` : ''}
+        ${c.vat ? `<div>${esc(c.vat)}</div>` : ''}
+      </div>
+    </div>
+    <h1 style="font-size:17pt;font-weight:600;margin:0">Relevé de prestations</h1>
+    <div style="color:#52525b;margin:2px 0 18px">${MONTHS[STATE.month]} ${STATE.year}${$('#invoice-ref').value.trim() ? ` · se rapporte à la facture ${esc($('#invoice-ref').value.trim())}` : ''}</div>
+    <table>
+      <thead><tr><th>Date</th><th>Description</th><th class="num">Temps réel</th><th class="num">Facturé</th><th class="num">Tarif</th><th class="num">Montant HTVA</th></tr></thead>
+      <tbody>
+        ${inv.entries.map((e) => `<tr>
+          <td class="num" style="text-align:left">${fmt(e.date)}</td>
+          <td>${esc(e.description)}</td>
+          <td class="num">${e.minutes ? DUR(e.minutes) : ''}</td>
+          <td class="num">${isFlat(e) ? 'forfait' : DUR(e.billedMinutes)}</td>
+          <td class="num">${isFlat(e) ? '' : EUR(e.rate) + '/h'}</td>
+          <td class="num">${EUR(entryAmount(e))}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+    <table style="width:auto;margin:16px 0 0 auto;min-width:300px">
+      <tr><td>Heures facturées</td><td class="num">${FR(billed / 60)} h${real && real !== billed ? ` <span style="color:#71717a">(réel ${DUR(real)})</span>` : ''}</td></tr>
+      ${topUp ? `<tr><td>Prestations</td><td class="num">${EUR(inv.total - topUp.amount)}</td></tr>
+      <tr><td>Complément au minimum garanti</td><td class="num">${EUR(topUp.amount)}</td></tr>` : ''}
+      <tr><td style="font-weight:600;border-top:1px solid #d4d4d8">Total HTVA</td><td class="num" style="font-weight:600;border-top:1px solid #d4d4d8">${EUR(inv.total)}</td></tr>
+    </table>
+    <p style="margin-top:28px;font-size:8.5pt;color:#71717a">Document informatif, ne constitue pas une facture. Le temps facturé est arrondi au quart d'heure supérieur par prestation.
+    ${isNessy(c) ? 'Contrat : socle 2 000 € pour 25 h, régie à 80 €/h, minimum garanti de 3 500 € HTVA par mois.' : ''} Établi le ${new Date().toLocaleDateString('fr-BE')}.</p>`;
+  const prevTitle = document.title;
+  // Le titre devient le nom proposé pour le fichier PDF.
+  document.title = `Releve_${slug(c.name)}_${ymKey()}`;
+  const restore = () => { document.title = prevTitle; window.removeEventListener('afterprint', restore); };
+  window.addEventListener('afterprint', restore);
+  setTimeout(() => window.print(), 50);
+}
+
+// Mes coordonnées
+let settingsThenPrint = false;
+function openSettings({ thenPrint = false } = {}) {
+  settingsThenPrint = thenPrint;
+  const s = STATE.settings || {};
+  $('#s-name').value = s.name || '';
+  $('#s-company').value = s.company || '';
+  $('#s-vat').value = s.vat || '';
+  $('#s-address').value = s.address || '';
+  $('#s-email').value = s.email || '';
+  openModal('#settings-modal', '#s-name', { stack: thenPrint });
+}
+function submitSettings(e) {
+  e.preventDefault();
+  const data = {
+    userId: STATE.user.uid,
+    name: $('#s-name').value.trim(), company: $('#s-company').value.trim(), vat: $('#s-vat').value.trim(),
+    address: $('#s-address').value.trim(), email: $('#s-email').value.trim(),
+  };
+  background(setDoc(doc(db, COL_SETTINGS, STATE.user.uid), data), 'Enregistrement des coordonnées impossible');
+  STATE.settings = data;
+  toast('Coordonnées enregistrées');
+  if (settingsThenPrint) { $('#settings-modal').classList.add('hidden'); printStatement(); return; }
+  closeModals();
+}
+
+function bindInvoice() {
+  $$('#invoice-mode [data-mode]').forEach((b) => b.addEventListener('click', () => {
+    INV.mode = b.dataset.mode; store('kopek_invoice_mode', INV.mode); renderInvoice();
+  }));
+  $('#invoice-total').addEventListener('click', (e) => { const inv = currentInvoice(); if (inv) copyText(plain(inv.total), e.currentTarget); });
+  $('#invoice-copy-all').addEventListener('click', copyAllLines);
+  $('#invoice-pdf').addEventListener('click', () => {
+    const s = STATE.settings || {};
+    if (!s.name && !s.company) { toast('Ajoutez d\'abord vos coordonnées'); openSettings({ thenPrint: true }); return; }
+    printStatement();
+  });
+  $('#invoice-mark').addEventListener('click', markInvoiced);
+  $('#invoice-unmark').addEventListener('click', unmarkInvoiced);
+  $('#btn-settings').addEventListener('click', openSettings);
+  $('#settings-form').addEventListener('submit', submitSettings);
+}
+
+// =============================================================
 // Fenêtre « client »
 // =============================================================
 let editingClient = null;
@@ -888,6 +1143,8 @@ function openClient(client = null, { target = null } = {}) {
   $('#c-rate').value = amountInput(client?.rate ?? NESSY.regieRate);
   $('#c-rate').disabled = isNessy(client);
   $('#c-rate-hint').classList.toggle('hidden', !isNessy(client));
+  $('#c-vat').value = client?.vat || '';
+  $('#c-address').value = client?.address || '';
   $('#c-error').classList.add('hidden');
   openModal('#client-modal', '#c-name', { stack: target === 'entry' });
 }
@@ -902,7 +1159,8 @@ function submitClient(e) {
   if (!(rate >= 0)) return fail('Indiquez un taux horaire valide.');
   const dupe = STATE.clients.find((c) => c.name.trim().toLowerCase() === name.toLowerCase() && c.id !== editingClient?.id);
   if (dupe) return fail(`Le client « ${dupe.name} » existe déjà.`);
-  const data = isNessy(editingClient) ? { name } : { name, rate };
+  const extra = { vat: $('#c-vat').value.trim(), address: $('#c-address').value.trim() };
+  const data = isNessy(editingClient) ? { name, ...extra } : { name, rate, ...extra };
   const id = saveClient(editingClient?.id || null, data);
   $('#client-modal').classList.add('hidden');
   toast(editingClient ? 'Client mis à jour' : 'Client créé');
@@ -939,6 +1197,11 @@ function closeModals() {
   document.body.style.overflow = '';
 }
 function closeTopModal() {
+  if (!$('#settings-modal').classList.contains('hidden') && settingsThenPrint) {
+    $('#settings-modal').classList.add('hidden');
+    settingsThenPrint = false;
+    return;
+  }
   if (!$('#client-modal').classList.contains('hidden') && clientTarget === 'quick') {
     closeModals();
     populateQuick(true);
@@ -1062,6 +1325,7 @@ function bindUi() {
     $('#f-date').value = inputDate(new Date(Date.now() + Number(b.dataset.foffset) * 864e5));
   }));
   bindQuick();
+  bindInvoice();
 
   $$('[data-close]').forEach((b) => b.addEventListener('click', closeTopModal));
   document.addEventListener('keydown', (e) => {

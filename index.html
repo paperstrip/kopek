@@ -9,7 +9,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-06-04';
+  window.KOPEK_VERSION = '2026-12-06-05';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -29,7 +29,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-06-04">
+<link rel="stylesheet" href="./styles.css?v=2026-12-06-05">
 </head>
 <body class="min-h-screen bg-zinc-50 text-zinc-900 font-sans antialiased">
 
@@ -212,7 +212,10 @@
         <h1 class="text-lg font-semibold">Clients</h1>
         <p class="text-sm text-zinc-500">Tarif par défaut proposé à chaque nouvelle prestation.</p>
       </div>
-      <button id="btn-new-client" class="btn btn-secondary"><span data-icon="plus"></span>Nouveau client</button>
+      <div class="flex gap-2">
+        <button id="btn-settings" class="btn btn-ghost">Mes coordonnées</button>
+        <button id="btn-new-client" class="btn btn-secondary"><span data-icon="plus"></span>Nouveau client</button>
+      </div>
     </div>
     <section class="panel">
       <div id="clients-list"></div>
@@ -315,6 +318,13 @@
         <input id="c-rate" type="text" inputmode="decimal" autocomplete="off" class="field" />
         <p id="c-rate-hint" class="hidden text-xs text-zinc-500 mt-1.5">Fixé par le contrat Nessy : 80 €/h.</p>
       </div>
+      <div class="pt-2 border-t border-zinc-100">
+        <p class="text-xs text-zinc-500 mb-3">Facultatif · affiché sur le relevé de prestations.</p>
+        <label for="c-vat" class="field-label">N° d'entreprise / TVA</label>
+        <input id="c-vat" type="text" autocomplete="off" class="field" placeholder="BE0123.456.789" />
+        <label for="c-address" class="field-label mt-4">Adresse</label>
+        <textarea id="c-address" rows="2" class="field h-auto py-2"></textarea>
+      </div>
       <div id="c-error" class="hidden notice notice-danger"></div>
     </div>
     <div class="modal-foot">
@@ -324,9 +334,75 @@
   </form>
 </div>
 
+
+<!-- ================= FENÊTRE · PRÉPARER LA FACTURE ================= -->
+<div id="invoice-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="invoice-title">
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-panel sm:max-w-2xl">
+    <div class="modal-head">
+      <h3 id="invoice-title" class="font-semibold truncate">Préparer la facture</h3>
+      <button type="button" class="btn-icon" data-close aria-label="Fermer"><span data-icon="x"></span></button>
+    </div>
+    <div class="modal-body space-y-4">
+      <div id="invoice-status"></div>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <p class="text-sm text-zinc-500">Recopiez ces lignes dans Dexxter. Touchez une valeur pour la copier.</p>
+        <div id="invoice-mode" class="segmented w-full sm:w-72" role="radiogroup">
+          <button type="button" data-mode="group" role="radio">Une ligne par tarif</button>
+          <button type="button" data-mode="detail" role="radio">Détail</button>
+        </div>
+      </div>
+      <div id="invoice-lines" class="rounded-lg border border-zinc-200 divide-y divide-zinc-100"></div>
+      <div class="flex items-center justify-between rounded-lg bg-zinc-50 border border-zinc-200 px-4 py-3">
+        <div>
+          <div class="text-sm font-medium">Total HTVA</div>
+          <div class="text-xs text-zinc-500">La TVA est ajoutée par Dexxter selon votre régime.</div>
+        </div>
+        <button type="button" id="invoice-total" class="copy text-lg font-semibold tabular-nums whitespace-nowrap flex-none"></button>
+      </div>
+      <div>
+        <label for="invoice-ref" class="field-label">N° de la facture Dexxter <span class="font-normal text-zinc-500">(facultatif)</span></label>
+        <input id="invoice-ref" type="text" autocomplete="off" class="field" placeholder="Ex. 2026-014" />
+      </div>
+    </div>
+    <div class="modal-foot flex-wrap">
+      <button type="button" id="invoice-copy-all" class="btn btn-ghost">Tout copier</button>
+      <button type="button" id="invoice-pdf" class="btn btn-secondary mr-auto"><span data-icon="download"></span>Relevé PDF</button>
+      <button type="button" id="invoice-unmark" class="btn btn-ghost hidden">Annuler « facturé »</button>
+      <button type="button" id="invoice-mark" class="btn btn-primary">Marquer comme facturé</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= FENÊTRE · MES COORDONNÉES ================= -->
+<div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <div class="modal-backdrop" data-close></div>
+  <form id="settings-form" class="modal-panel max-w-md" novalidate>
+    <div class="modal-head">
+      <h3 id="settings-title" class="font-semibold">Mes coordonnées</h3>
+      <button type="button" class="btn-icon" data-close aria-label="Fermer"><span data-icon="x"></span></button>
+    </div>
+    <div class="modal-body space-y-4">
+      <p class="text-sm text-zinc-500">Affichées en tête des relevés de prestations.</p>
+      <div><label for="s-name" class="field-label">Nom</label><input id="s-name" type="text" autocomplete="name" class="field" /></div>
+      <div><label for="s-company" class="field-label">Entreprise <span class="font-normal text-zinc-500">(facultatif)</span></label><input id="s-company" type="text" autocomplete="organization" class="field" /></div>
+      <div><label for="s-vat" class="field-label">N° d'entreprise / TVA</label><input id="s-vat" type="text" autocomplete="off" class="field" placeholder="BE0123.456.789" /></div>
+      <div><label for="s-address" class="field-label">Adresse</label><textarea id="s-address" rows="2" autocomplete="street-address" class="field h-auto py-2"></textarea></div>
+      <div><label for="s-email" class="field-label">E-mail</label><input id="s-email" type="email" autocomplete="email" class="field" /></div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-secondary" data-close>Annuler</button>
+      <button type="submit" class="btn btn-primary">Enregistrer</button>
+    </div>
+  </form>
+</div>
+
+<!-- Relevé imprimable : invisible à l'écran, seul visible à l'impression -->
+<div id="print-sheet" aria-hidden="true"></div>
+
 <div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-06-04"></script>
-<script type="module" src="./app.js?v=2026-12-06-04"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-06-05"></script>
+<script type="module" src="./app.js?v=2026-12-06-05"></script>
 </body>
 </html>

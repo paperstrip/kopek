@@ -18,6 +18,12 @@ GitHub Pages. Aucune étape de build n'est nécessaire pour la faire tourner.
   ouvrés restants, règles Nessy appliquées. Les forfaits ne sont pas
   extrapolés. Le jour même ne compte comme écoulé que s'il contient déjà une
   prestation.
+- **Facturer** (bouton dans « Par client ») : les lignes de facture du mois,
+  prêtes à recopier dans Dexxter (qui numérote, ajoute la TVA et envoie via
+  Peppol). Pour Nessy, une ligne « complément au minimum garanti » si besoin.
+  Statut « facturé » par client et par mois, signalé si les prestations
+  changent ensuite. **Relevé de prestations** imprimable / PDF : document
+  informatif, pas une facture.
 - **Export CSV** du mois (séparateur `;`, virgule décimale, pour Excel fr-BE).
 
 ## Fichiers
@@ -32,7 +38,8 @@ GitHub Pages. Aucune étape de build n'est nécessaire pour la faire tourner.
 
 ## Données Firestore
 
-Collections `kopek_clients` et `kopek_entries`, filtrées par `userId`. Les
+Collections `kopek_clients`, `kopek_entries`, `kopek_settings` (vos
+coordonnées) et `kopek_invoices` (statut « facturé »), filtrées par `userId`. Les
 anciennes collections (`clients`, `time_logs`, `game_state`) ne sont plus lues ;
 elles peuvent être supprimées depuis la console Firebase.
 
