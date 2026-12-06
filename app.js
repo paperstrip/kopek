@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-06-01';
+} from './firebase-config.js?v=2026-12-06-02';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -24,7 +24,7 @@ import {
   parseDuration,
   monthSummary,
   nessyInvoice,
-} from './billing.js?v=2026-12-06-01';
+} from './billing.js?v=2026-12-06-02';
 
 // =============================================================
 // Données
@@ -76,6 +76,9 @@ function DUR(min) {
   return r ? `${h} h ${String(r).padStart(2, '0')}` : `${h} h`;
 }
 const HOURS = (min) => `${FR((min || 0) / 60)} h`;
+/** « réel 1 h 20 » quand le temps réel diffère du temps facturé, sinon rien. */
+const REAL = (real, billed) => (real && billed && real !== billed ? `réel ${DUR(real)}` : '');
+const realOf = (list) => list.reduce((s, e) => s + (isFlat(e) ? 0 : e.minutes || 0), 0);
 
 function toDate(v) {
   if (!v) return null;
@@ -387,8 +390,8 @@ function renderKpis(summary, entries) {
     : 'HTVA, tous clients confondus';
   $('#kpi-hours').textContent = HOURS(summary.billedMinutes);
   $('#kpi-total').title = $('#kpi-total-sub').textContent;
-  $('#kpi-hours-sub').textContent = summary.realMinutes
-    ? `${DUR(summary.realMinutes)} réellement prestées · arrondi au quart d'heure`
+  $('#kpi-hours-sub').textContent = summary.billedMinutes
+    ? `${DUR(summary.realHourly)} réellement prestées · arrondi au quart d'heure`
     : 'Aucune prestation ce mois';
   $('#kpi-clients').textContent = String(summary.rows.length);
   $('#kpi-clients-sub').textContent = `${entries.length} prestation${entries.length > 1 ? 's' : ''}`;
@@ -405,6 +408,9 @@ function renderNessy(summary) {
   $('#nessy-tick').style.left = `${(NESSY.socleHours / NESSY.minHoursEq) * 100}%`;
   $('#nessy-total').textContent = EUR(inv.total);
   $('#nessy-hours').textContent = HOURS(inv.billedMinutes);
+  const nessyReal = row ? REAL(row.realHourly, inv.billedMinutes) : '';
+  $('#nessy-real').textContent = nessyReal;
+  $('#nessy-real').classList.toggle('hidden', !nessyReal);
   $('#nessy-remaining').textContent = inv.remainingH > 0 ? `${FR(inv.remainingH)} h` : 'Atteint';
   $('#nessy-surplus').textContent = inv.surplusH > 0 ? `${FR(inv.surplusH)} h · ${EUR(inv.surplusEur, 0)}` : '—';
   $('#nessy-flat').textContent = inv.flatEur > 0 ? EUR(inv.flatEur, 0) : '—';
@@ -426,7 +432,7 @@ function renderByClient(summary) {
       <span class="dot" style="background:${clientColor(r.client)}"></span>
       <div class="flex-1 min-w-0">
         <div class="font-medium truncate">${esc(r.client.name)}</div>
-        <div class="text-xs text-zinc-500">${HOURS(r.billedMinutes)} · ${r.count} prestation${r.count > 1 ? 's' : ''}</div>
+        <div class="text-xs text-zinc-500">${[r.billedMinutes ? HOURS(r.billedMinutes) : '', REAL(r.realHourly, r.billedMinutes), `${r.count} prestation${r.count > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}</div>
       </div>
       <div class="font-semibold tabular-nums">${EUR(r.amount)}</div>
     </button>`).join('') + `
@@ -494,7 +500,7 @@ function renderEntries(summary, entries) {
     const min = items.reduce((s, e) => s + (isFlat(e) ? 0 : e.billedMinutes || 0), 0);
     const eur = items.reduce((s, e) => s + entryAmount(e), 0);
     html += `<div class="day-head"><span class="font-medium text-zinc-700">${esc(fmtDayHead(key))}</span>
-      <span class="tabular-nums">${min ? DUR(min) + ' · ' : ''}${EUR(eur)}</span></div>`;
+      <span class="tabular-nums">${min ? DUR(min) + ' · ' : ''}${REAL(realOf(items), min) ? `<span class="text-zinc-400">${REAL(realOf(items), min)}</span> · ` : ''}${EUR(eur)}</span></div>`;
     html += items.map((e) => {
       const c = getClient(e.clientId);
       const flat = isFlat(e);
@@ -508,7 +514,7 @@ function renderEntries(summary, entries) {
         </div>
         <div class="text-right flex-none tabular-nums">
           <div class="font-medium">${EUR(entryAmount(e))}</div>
-          <div class="text-xs text-zinc-500" ${rounded ? `title="${DUR(e.minutes)} réellement prestées, arrondi au quart d'heure"` : ''}>${flat ? (e.minutes ? DUR(e.minutes) : '') : DUR(e.billedMinutes)}${rounded ? '<span class="text-amber-600">*</span>' : ''}</div>
+          <div class="text-xs text-zinc-500 whitespace-nowrap" ${rounded ? 'title="Facturé au quart d\'heure supérieur"' : ''}>${flat ? (e.minutes ? `réel ${DUR(e.minutes)}` : '') : DUR(e.billedMinutes)}${rounded ? ` <span class="text-zinc-400">· réel ${DUR(e.minutes)}</span>` : ''}</div>
         </div>
         <div class="hidden sm:flex flex-none items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition">
           <button class="btn-icon-sm" data-dup title="Dupliquer à aujourd'hui" aria-label="Dupliquer">${icon('copy')}</button>
@@ -518,7 +524,7 @@ function renderEntries(summary, entries) {
     }).join('');
   }
   if (list.some((e) => !isFlat(e) && (e.billedMinutes || 0) > (e.minutes || 0))) {
-    html += `<div class="px-4 sm:px-5 py-2.5 text-xs text-zinc-500 border-t border-zinc-100"><span class="text-amber-600">*</span> arrondi au quart d'heure supérieur</div>`;
+    html += `<div class="px-4 sm:px-5 py-2.5 text-xs text-zinc-500 border-t border-zinc-100">Le temps facturé est arrondi au quart d'heure supérieur, par prestation ; le temps réel est indiqué à titre informatif.</div>`;
   }
   box.innerHTML = html;
   $$('.entry', box).forEach((row) => {
@@ -551,7 +557,11 @@ function renderClients() {
   const counts = new Map();
   for (const e of STATE.entries) counts.set(e.clientId, (counts.get(e.clientId) || 0) + 1);
   const monthMin = new Map();
-  for (const e of entries) monthMin.set(e.clientId, (monthMin.get(e.clientId) || 0) + (isFlat(e) ? 0 : e.billedMinutes || 0));
+  const monthReal = new Map();
+  for (const e of entries) {
+    monthMin.set(e.clientId, (monthMin.get(e.clientId) || 0) + (isFlat(e) ? 0 : e.billedMinutes || 0));
+    monthReal.set(e.clientId, (monthReal.get(e.clientId) || 0) + (isFlat(e) ? 0 : e.minutes || 0));
+  }
   if (!STATE.clients.length) { box.innerHTML = '<div class="empty">Chargement…</div>'; return; }
   box.innerHTML = STATE.clients.map((c) => {
     const n = counts.get(c.id) || 0;
@@ -566,7 +576,7 @@ function renderClients() {
     return `<div class="row ${c.archived ? 'opacity-60' : ''}" data-id="${esc(c.id)}">
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2 flex-wrap"><span class="font-medium">${esc(c.name)}</span>${tags}</div>
-        <div class="text-xs text-zinc-500">${FR(c.rate, 0)} €/h · ${n} prestation${n > 1 ? 's' : ''} au total · ${HOURS(monthMin.get(c.id) || 0)} ce mois</div>
+        <div class="text-xs text-zinc-500">${FR(c.rate, 0)} €/h · ${n} prestation${n > 1 ? 's' : ''} au total · ${HOURS(monthMin.get(c.id) || 0)} ce mois${REAL(monthReal.get(c.id), monthMin.get(c.id)) ? ` (${REAL(monthReal.get(c.id), monthMin.get(c.id))})` : ''}</div>
       </div>
       <div class="flex items-center">${actions}</div>
     </div>`;
@@ -901,12 +911,12 @@ function exportCsv() {
   }
   rows.push([]);
   rows.push(['Synthèse', `${MONTHS[STATE.month]} ${STATE.year}`]);
-  rows.push(['Client', 'Heures facturées', 'Montant à facturer HTVA (€)']);
+  rows.push(['Client', 'Heures facturées', 'Montant à facturer HTVA (€)', 'Heures réelles (info)']);
   for (const r of summary.rows) {
-    rows.push([r.client.name, num(r.billedMinutes / 60), num(r.amount)]);
+    rows.push([r.client.name, num(r.billedMinutes / 60), num(r.amount), num(r.realHourly / 60)]);
     if (r.nessy && r.nessy.topUp > 0) rows.push([`  dont complément au minimum garanti`, '', num(r.nessy.topUp)]);
   }
-  rows.push(['Total', num(summary.billedMinutes / 60), num(summary.total)]);
+  rows.push(['Total', num(summary.billedMinutes / 60), num(summary.total), num(summary.realHourly / 60)]);
 
   const csv = rows.map((r) => r.map((v) => {
     const s = String(v ?? '');

@@ -110,12 +110,14 @@ export function monthSummary(clients, entries) {
     const client = byId.get(clientId) || { id: clientId, name: 'Client supprimé' };
     const realMinutes = list.reduce((s, e) => s + (e.minutes || 0), 0);
     const billed = list.reduce((s, e) => s + (isFlat(e) ? 0 : (e.billedMinutes || 0)), 0);
+    // Temps réel des prestations à l'heure, pour le comparer au temps facturé.
+    const realHourly = list.reduce((s, e) => s + (isFlat(e) ? 0 : (e.minutes || 0)), 0);
     if (client.contract === CONTRACT_NESSY) {
       const inv = nessyInvoice(list);
-      rows.push({ client, count: list.length, realMinutes, billedMinutes: billed, amount: inv.total, nessy: inv });
+      rows.push({ client, count: list.length, realMinutes, realHourly, billedMinutes: billed, amount: inv.total, nessy: inv });
     } else {
       const amount = list.reduce((s, e) => s + entryAmount(e), 0);
-      rows.push({ client, count: list.length, realMinutes, billedMinutes: billed, amount, nessy: null });
+      rows.push({ client, count: list.length, realMinutes, realHourly, billedMinutes: billed, amount, nessy: null });
     }
   }
   rows.sort((a, b) => b.amount - a.amount || (a.client.name || '').localeCompare(b.client.name || ''));
@@ -124,5 +126,6 @@ export function monthSummary(clients, entries) {
     total: rows.reduce((s, r) => s + r.amount, 0),
     billedMinutes: rows.reduce((s, r) => s + r.billedMinutes, 0),
     realMinutes: rows.reduce((s, r) => s + r.realMinutes, 0),
+    realHourly: rows.reduce((s, r) => s + r.realHourly, 0),
   };
 }
