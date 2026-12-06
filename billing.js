@@ -129,3 +129,100 @@ export function monthSummary(clients, entries) {
     realHourly: rows.reduce((s, r) => s + r.realHourly, 0),
   };
 }
+
+// =============================================================
+// Prévision de fin de mois sur base du rythme
+// -------------------------------------------------------------
+// Rythme = heures facturables encodées ÷ jours ouvrés écoulés. On le
+// prolonge sur les jours ouvrés restants (lundi–vendredi, hors jours fériés
+// belges). Les forfaits ne sont pas extrapolés : ils comptent tels quels.
+// =============================================================
+const dkey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** Dimanche de Pâques (algorithme de Meeus/Jones/Butcher). */
+export function easter(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(y, month - 1, day);
+}
+
+/** Les dix jours fériés légaux belges. */
+export function belgianHolidays(y) {
+  const e = easter(y);
+  const plus = (n) => new Date(y, e.getMonth(), e.getDate() + n);
+  return new Set([
+    new Date(y, 0, 1), plus(1), new Date(y, 4, 1), plus(39), plus(50),
+    new Date(y, 6, 21), new Date(y, 7, 15), new Date(y, 10, 1), new Date(y, 10, 11), new Date(y, 11, 25),
+  ].map(dkey));
+}
+
+/** Jours ouvrés d'un mois, dans l'ordre. */
+export function workdays(year, month) {
+  const hol = belgianHolidays(year);
+  const out = [];
+  for (let d = new Date(year, month, 1); d.getMonth() === month; d = new Date(year, month, d.getDate() + 1)) {
+    const wd = d.getDay();
+    if (wd !== 0 && wd !== 6 && !hol.has(dkey(d))) out.push(d);
+  }
+  return out;
+}
+
+/**
+ * Prévision du mois `year/month` vue depuis `today`.
+ * status : 'past' (mois terminé), 'future' (pas commencé), 'empty' (rien à
+ * extrapoler encore) ou 'ok'.
+ */
+export function forecast(clients, entries, year, month, today = new Date()) {
+  const actual = monthSummary(clients, entries);
+  const days = workdays(year, month);
+  const start = new Date(year, month, 1), end = new Date(year, month + 1, 1);
+  if (today >= end) return { status: 'past', actual, total: actual.total };
+  if (today < start) return { status: 'future', actual, total: 0, workdays: days.length };
+
+  const todayKey = dkey(today);
+  // Les dates peuvent arriver en Date, en Timestamp Firestore ou en {seconds}.
+  const asDate = (v) => (v instanceof Date ? v : typeof v?.toDate === 'function' ? v.toDate() : typeof v?.seconds === 'number' ? new Date(v.seconds * 1000) : new Date(v));
+  const workedToday = entries.some((e) => e.date && dkey(asDate(e.date)) === todayKey);
+  // Aujourd'hui ne compte comme écoulé que si quelque chose y est déjà encodé.
+  const elapsed = days.filter((d) => dkey(d) < todayKey || (dkey(d) === todayKey && workedToday)).length;
+  const remaining = days.length - elapsed;
+  const hourly = entries.filter((e) => !isFlat(e));
+  const billedMin = hourly.reduce((s, e) => s + (e.billedMinutes || 0), 0);
+  if (!elapsed || !billedMin) {
+    return { status: 'empty', actual, total: actual.total, elapsed, remaining, workdays: days.length };
+  }
+  const factor = (elapsed + remaining) / elapsed;
+  const scaled = entries.map((e) => (isFlat(e) ? e : { ...e, billedMinutes: (e.billedMinutes || 0) * factor }));
+  const projected = monthSummary(clients, scaled);
+  const hoursPerDay = billedMin / 60 / elapsed;
+
+  // Nessy : quand le minimum sera-t-il atteint à ce rythme ?
+  const nessyRow = actual.rows.find((r) => r.nessy);
+  let nessy = null;
+  if (nessyRow) {
+    const nessyId = nessyRow.client.id;
+    const nMin = hourly.filter((e) => e.clientId === nessyId).reduce((s, e) => s + (e.billedMinutes || 0), 0);
+    const pace = nMin / 60 / elapsed;
+    const need = Math.max(0, NESSY.minHoursEq - nMin / 60);
+    const left = days.slice(elapsed);
+    let reachDate = null;
+    if (need === 0) reachDate = 'done';
+    else if (pace > 0) {
+      const n = Math.ceil(need / pace - 1e-9);
+      if (n <= left.length) reachDate = left[n - 1];
+    }
+    nessy = {
+      pace,
+      need,
+      reachDate,
+      perDayNeeded: need > 0 && left.length ? need / left.length : 0,
+      projected: projected.rows.find((r) => r.client.id === nessyId)?.nessy || null,
+    };
+  }
+  return {
+    status: 'ok', actual, projected, total: projected.total, factor,
+    elapsed, remaining, workdays: days.length, hoursPerDay, nessy,
+  };
+}

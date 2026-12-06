@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-06-03';
+} from './firebase-config.js?v=2026-12-06-04';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -24,7 +24,8 @@ import {
   parseDuration,
   monthSummary,
   nessyInvoice,
-} from './billing.js?v=2026-12-06-03';
+  forecast,
+} from './billing.js?v=2026-12-06-04';
 
 // =============================================================
 // Données
@@ -366,10 +367,13 @@ function monthEntries() {
   return STATE.entries.filter((e) => { const t = ms(e.date); return t >= start && t < end; });
 }
 
+let FC = null;   // prévision du mois affiché
+
 function render() {
   if (!STATE.user) return;
   const entries = monthEntries();
   const summary = monthSummary(STATE.clients, entries);
+  FC = forecast(STATE.clients, entries, STATE.year, STATE.month, new Date());
   for (const [name, fn] of [['période', renderPeriod], ['indicateurs', renderKpis], ['nessy', renderNessy],
     ['par client', renderByClient], ['saisie rapide', () => populateQuick()], ['prestations', renderEntries], ['export', renderExportLabel], ['clients', renderClients]]) {
     try { fn(summary, entries); } catch (ex) { console.error(`[kopek] rendu « ${name} » en échec`, ex); }
@@ -388,6 +392,29 @@ function renderPeriod() {
   $('#view-clients').classList.toggle('hidden', STATE.view !== 'clients');
 }
 
+function renderForecastKpi() {
+  const v = $('#kpi-forecast'), sub = $('#kpi-forecast-sub'), label = $('#kpi-forecast-label');
+  v.classList.toggle('text-zinc-500', FC.status !== 'ok');
+  label.textContent = 'Prévision fin de mois';
+  if (FC.status === 'past') {
+    label.textContent = 'Mois terminé';
+    v.textContent = EUR(FC.total);
+    sub.textContent = 'Montant final du mois';
+  } else if (FC.status === 'future') {
+    v.textContent = '—';
+    sub.textContent = `Mois à venir · ${FC.workdays} jours ouvrés`;
+  } else if (FC.status === 'empty') {
+    v.textContent = '—';
+    sub.textContent = `Disponible après la première journée encodée · ${FC.remaining} jours ouvrés restants`;
+  } else {
+    v.textContent = EUR(FC.total, 0);
+    sub.textContent = `À ${FR(FC.hoursPerDay, 1)} h par jour ouvré · ${FC.remaining} jour${FC.remaining > 1 ? 's' : ''} ouvré${FC.remaining > 1 ? 's' : ''} restant${FC.remaining > 1 ? 's' : ''}`;
+  }
+  v.title = FC.status === 'ok'
+    ? `Rythme des ${FC.elapsed} jours ouvrés écoulés prolongé sur les ${FC.remaining} restants (week-ends et jours fériés exclus). Les forfaits ne sont pas extrapolés.`
+    : '';
+}
+
 function renderKpis(summary, entries) {
   $('#kpi-total').textContent = EUR(summary.total);
   const ness = summary.rows.find((r) => r.nessy);
@@ -399,8 +426,7 @@ function renderKpis(summary, entries) {
   $('#kpi-hours-sub').textContent = summary.billedMinutes
     ? `${DUR(summary.realHourly)} réellement prestées · arrondi au quart d'heure`
     : 'Aucune prestation ce mois';
-  $('#kpi-clients').textContent = String(summary.rows.length);
-  $('#kpi-clients-sub').textContent = `${entries.length} prestation${entries.length > 1 ? 's' : ''}`;
+  renderForecastKpi();
 }
 
 function renderNessy(summary) {
@@ -427,6 +453,25 @@ function renderNessy(summary) {
   else if (inv.remainingH > 0) status = `Socle couvert. Régie en cours : encore ${FR(inv.remainingH)} h pour atteindre le minimum.`;
   else status = inv.surplusH > 0 ? `Minimum atteint. ${FR(inv.surplusH)} h facturées en plus.` : 'Minimum garanti atteint.';
   $('#nessy-status').textContent = status;
+
+  const nf = $('#nessy-forecast');
+  const fn = FC.status === 'ok' ? FC.nessy : null;
+  let ftxt = '';
+  if (fn && fn.projected) {
+    const dateTxt = (d) => d.toLocaleDateString('fr-BE', { weekday: 'long', day: 'numeric', month: 'long' });
+    ftxt = `Prévision : ${FR(fn.projected.hours, 1)} h · ${EUR(fn.projected.total, 0)}. `;
+    if (fn.reachDate === 'done') ftxt += '';
+    else if (fn.reachDate) ftxt += `À ce rythme, minimum atteint ${dateTxt(fn.reachDate)}.`;
+    else ftxt += `Pour atteindre le minimum : ${FR(fn.perDayNeeded, 1)} h par jour ouvré restant (rythme actuel ${FR(fn.pace, 1)} h).`;
+  }
+  nf.textContent = ftxt.trim();
+  nf.className = ftxt ? `text-sm mt-1 ${fn && !fn.reachDate ? 'text-amber-700' : 'text-zinc-700'}` : 'hidden';
+}
+
+function projectedFor(clientId) {
+  if (FC.status !== 'ok') return '';
+  const p = FC.projected.rows.find((x) => x.client.id === clientId);
+  return p ? `<div class="text-xs text-zinc-500 tabular-nums" title="Prévision fin de mois">prévu ${EUR(p.amount, 0)}</div>` : '';
 }
 
 function renderByClient(summary) {
@@ -440,11 +485,17 @@ function renderByClient(summary) {
         <div class="font-medium truncate">${esc(r.client.name)}</div>
         <div class="text-xs text-zinc-500">${[r.billedMinutes ? HOURS(r.billedMinutes) : '', REAL(r.realHourly, r.billedMinutes), `${r.count} prestation${r.count > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}</div>
       </div>
-      <div class="font-semibold tabular-nums">${EUR(r.amount)}</div>
+      <div class="text-right flex-none">
+        <div class="font-semibold tabular-nums">${EUR(r.amount)}</div>
+        ${projectedFor(r.client.id)}
+      </div>
     </button>`).join('') + `
     <div class="row bg-zinc-50 rounded-b-xl">
       <div class="flex-1 text-sm font-medium text-zinc-600">Total</div>
-      <div class="font-semibold tabular-nums">${EUR(summary.total)}</div>
+      <div class="text-right">
+        <div class="font-semibold tabular-nums">${EUR(summary.total)}</div>
+        ${FC.status === 'ok' ? `<div class="text-xs text-zinc-500 tabular-nums">prévu ${EUR(FC.total, 0)}</div>` : ''}
+      </div>
     </div>`;
   $$('[data-filter-client]', box).forEach((b) => b.addEventListener('click', () => {
     STATE.filter = STATE.filter === b.dataset.filterClient ? '' : b.dataset.filterClient;

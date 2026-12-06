@@ -9,7 +9,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-06-03';
+  window.KOPEK_VERSION = '2026-12-06-04';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -29,7 +29,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-06-03">
+<link rel="stylesheet" href="./styles.css?v=2026-12-06-04">
 </head>
 <body class="min-h-screen bg-zinc-50 text-zinc-900 font-sans antialiased">
 
@@ -115,9 +115,9 @@
         <div id="kpi-hours-sub" class="kpi-sub"></div>
       </div>
       <div class="panel p-3 sm:p-5">
-        <div class="kpi-label">Clients actifs</div>
-        <div id="kpi-clients" class="kpi-value">—</div>
-        <div id="kpi-clients-sub" class="kpi-sub"></div>
+        <div id="kpi-forecast-label" class="kpi-label">Prévision fin de mois</div>
+        <div id="kpi-forecast" class="kpi-value text-zinc-500">—</div>
+        <div id="kpi-forecast-sub" class="kpi-sub"></div>
       </div>
     </section>
 
@@ -170,6 +170,7 @@
             <div id="nessy-total" class="text-lg font-semibold tabular-nums flex-none"></div>
           </div>
           <p id="nessy-status" class="text-sm text-zinc-500 mt-2"></p>
+          <p id="nessy-forecast" class="hidden text-sm mt-1"></p>
           <div class="mt-4">
             <div class="relative h-2 rounded-full bg-zinc-100 overflow-hidden">
               <div id="nessy-bar" class="absolute inset-y-0 left-0 bg-blue-600 rounded-full transition-all duration-500" style="width:0%"></div>
@@ -325,7 +326,7 @@
 
 <div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-06-03"></script>
-<script type="module" src="./app.js?v=2026-12-06-03"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-06-04"></script>
+<script type="module" src="./app.js?v=2026-12-06-04"></script>
 </body>
 </html>

@@ -13,6 +13,11 @@ GitHub Pages. Aucune étape de build n'est nécessaire pour la faire tourner.
   mois ; au-delà, chaque heure est facturée en plus. Les forfaits s'ajoutent.
 - **Prestations** : date, client, description, durée (arrondie au quart d'heure
   supérieur, par prestation), facturation à l'heure ou au forfait.
+- **Prévision de fin de mois** : heures facturables encodées ÷ jours ouvrés
+  écoulés (lundi–vendredi, hors jours fériés belges), prolongé sur les jours
+  ouvrés restants, règles Nessy appliquées. Les forfaits ne sont pas
+  extrapolés. Le jour même ne compte comme écoulé que s'il contient déjà une
+  prestation.
 - **Export CSV** du mois (séparateur `;`, virgule décimale, pour Excel fr-BE).
 
 ## Fichiers
