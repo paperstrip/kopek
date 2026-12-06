@@ -9,7 +9,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-11-28-01';
+  window.KOPEK_VERSION = '2026-12-06-01';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -29,7 +29,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-11-28-01">
+<link rel="stylesheet" href="./styles.css?v=2026-12-06-01">
 </head>
 <body class="min-h-screen bg-zinc-50 text-zinc-900 font-sans antialiased">
 
@@ -121,70 +121,87 @@
       </div>
     </section>
 
-    <section class="grid grid-cols-1 lg:grid-cols-5 gap-4">
-      <!-- Contrat Nessy -->
-      <div id="nessy-card" class="panel p-5 lg:col-span-3">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <div class="flex items-center gap-2">
-              <h2 class="font-semibold">Nessy</h2>
-              <span class="tag">Contrat à socle</span>
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+
+      <!-- Prestations : colonne principale -->
+      <section class="panel lg:col-span-2">
+        <!-- Saisie rapide (ordinateur) -->
+        <form id="quick-form" class="hidden sm:block px-4 pt-4 pb-3 border-b border-zinc-200 bg-zinc-50/60 rounded-t-xl" novalidate autocomplete="off">
+          <div class="flex items-center gap-2">
+            <select id="q-client" class="field field-sm w-40 flex-none" aria-label="Client"></select>
+            <input id="q-desc" type="text" list="q-desc-list" class="field field-sm flex-1 min-w-0" placeholder="Qu'avez-vous fait ?" aria-label="Description" />
+            <datalist id="q-desc-list"></datalist>
+            <input id="q-duration" type="text" inputmode="decimal" class="field field-sm w-24 flex-none" placeholder="1h30" aria-label="Durée" />
+            <button type="submit" class="btn btn-primary flex-none">Ajouter</button>
+          </div>
+          <div class="flex items-center justify-between gap-3 mt-2 text-xs text-zinc-500">
+            <div class="flex items-center gap-1" role="group" aria-label="Date">
+              <button type="button" class="qdate" data-offset="0">Aujourd'hui</button>
+              <button type="button" class="qdate" data-offset="-1">Hier</button>
+              <input id="q-date" type="date" class="qdate-input" aria-label="Autre date" />
             </div>
-            <p id="nessy-status" class="text-sm text-zinc-500 mt-1"></p>
+            <div class="flex items-center gap-3">
+              <span id="q-hint" class="tabular-nums"></span>
+              <button type="button" id="q-more" class="underline underline-offset-2 hover:text-zinc-900">Forfait, autre tarif…</button>
+            </div>
           </div>
-          <div class="text-right flex-none">
-            <div class="kpi-label">À facturer</div>
-            <div id="nessy-total" class="text-2xl font-semibold tabular-nums"></div>
+          <div id="q-error" class="hidden mt-2 text-xs text-red-700"></div>
+        </form>
+
+        <div class="px-4 py-3 flex flex-wrap items-center gap-2 border-b border-zinc-200">
+          <h2 class="font-semibold w-full sm:w-auto sm:mr-auto">Prestations <span id="entries-count" class="ml-1 text-xs font-normal text-zinc-500"></span></h2>
+          <input id="entries-search" type="search" class="field field-sm flex-1 min-w-0 sm:flex-none sm:w-44" placeholder="Rechercher" aria-label="Rechercher une prestation" />
+          <select id="entries-filter" class="field field-sm flex-1 min-w-0 sm:flex-none sm:w-44" aria-label="Filtrer par client"></select>
+        </div>
+        <div id="entries"></div>
+      </section>
+
+      <!-- Synthèse : colonne latérale -->
+      <aside class="space-y-6">
+        <div id="nessy-card" class="panel p-5">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="dot" style="background:#2563eb"></span>
+                <h2 class="font-semibold">Nessy</h2>
+                <span class="tag">Contrat à socle</span>
+              </div>
+            </div>
+            <div id="nessy-total" class="text-lg font-semibold tabular-nums flex-none"></div>
           </div>
+          <p id="nessy-status" class="text-sm text-zinc-500 mt-2"></p>
+          <div class="mt-4">
+            <div class="relative h-2 rounded-full bg-zinc-100 overflow-hidden">
+              <div id="nessy-bar" class="absolute inset-y-0 left-0 bg-blue-600 rounded-full transition-all duration-500" style="width:0%"></div>
+              <div id="nessy-tick" class="absolute inset-y-0 w-px bg-white"></div>
+            </div>
+            <div class="relative h-4 mt-1.5 text-[11px] text-zinc-500 tabular-nums">
+              <span class="absolute left-0">0 h</span>
+              <span id="nessy-mark-socle" class="absolute -translate-x-1/2">25 h</span>
+              <span class="absolute right-0">43,75 h</span>
+            </div>
+          </div>
+          <dl class="mt-3 grid grid-cols-2 gap-2 text-sm">
+            <div class="stat"><dt>Prestées</dt><dd id="nessy-hours"></dd></div>
+            <div class="stat"><dt>Reste au minimum</dt><dd id="nessy-remaining"></dd></div>
+            <div class="stat"><dt>Au-delà</dt><dd id="nessy-surplus"></dd></div>
+            <div class="stat"><dt>Forfaits</dt><dd id="nessy-flat"></dd></div>
+          </dl>
+          <details class="mt-3 text-xs text-zinc-500">
+            <summary class="cursor-pointer select-none hover:text-zinc-800">Règles du contrat</summary>
+            <p class="mt-2 leading-relaxed">Socle 2 000 € pour 25 h, puis régie à 80 €/h. Le minimum garanti de 3 500 € (43,75 h) est dû dès la première prestation du mois ; chaque heure au-delà est facturée en plus.</p>
+          </details>
         </div>
 
-        <div class="mt-6">
-          <div class="relative h-2.5 rounded-full bg-zinc-100 overflow-hidden">
-            <div id="nessy-bar" class="absolute inset-y-0 left-0 bg-blue-600 rounded-full transition-all duration-500" style="width:0%"></div>
+        <div class="panel">
+          <div class="px-5 pt-4 pb-2 flex items-center justify-between">
+            <h2 class="font-semibold">Par client</h2>
+            <span id="by-client-count" class="text-xs text-zinc-500"></span>
           </div>
-          <div class="relative h-5 mt-1.5 text-[11px] text-zinc-500 tabular-nums">
-            <span class="absolute left-0">0 h</span>
-            <span id="nessy-mark-socle" class="absolute -translate-x-1/2">Socle 25 h</span>
-            <span class="absolute right-0">Minimum 43,75 h</span>
-          </div>
+          <div id="by-client"></div>
         </div>
-
-        <dl class="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
-          <div class="stat"><dt>Prestées</dt><dd id="nessy-hours"></dd></div>
-          <div class="stat"><dt>Reste au minimum</dt><dd id="nessy-remaining"></dd></div>
-          <div class="stat"><dt>Au-delà du minimum</dt><dd id="nessy-surplus"></dd></div>
-          <div class="stat"><dt>Forfaits</dt><dd id="nessy-flat"></dd></div>
-        </dl>
-        <p class="mt-4 text-xs text-zinc-500 leading-relaxed">
-          Socle 2 000 € pour 25 h, puis régie à 80 €/h. Le minimum garanti de 3 500 € (43,75 h)
-          est dû dès la première prestation du mois ; chaque heure au-delà est facturée en plus.
-        </p>
-      </div>
-
-      <!-- Par client -->
-      <div class="panel lg:col-span-2 flex flex-col">
-        <div class="px-5 pt-5 pb-3 flex items-center justify-between">
-          <h2 class="font-semibold">Par client</h2>
-          <span id="by-client-count" class="text-xs text-zinc-500"></span>
-        </div>
-        <div id="by-client" class="flex-1"></div>
-      </div>
-    </section>
-
-    <!-- Prestations -->
-    <section class="panel">
-      <div class="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200">
-        <div class="flex items-baseline gap-2">
-          <h2 class="font-semibold">Prestations</h2>
-          <span id="entries-count" class="text-xs text-zinc-500"></span>
-        </div>
-        <label class="flex items-center gap-2 text-sm text-zinc-500">
-          <span class="sr-only sm:not-sr-only">Client</span>
-          <select id="entries-filter" class="field field-sm w-48"></select>
-        </label>
-      </div>
-      <div id="entries"></div>
-    </section>
+      </aside>
+    </div>
   </main>
 
   <!-- ===== Clients ===== -->
@@ -220,7 +237,13 @@
           <select id="f-client" class="field"></select>
         </div>
         <div>
-          <label for="f-date" class="field-label">Date</label>
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="f-date" class="field-label mb-0">Date</label>
+            <span class="flex gap-1 text-xs">
+              <button type="button" class="qdate" data-foffset="0">Aujourd'hui</button>
+              <button type="button" class="qdate" data-foffset="-1">Hier</button>
+            </span>
+          </div>
           <input id="f-date" type="date" class="field" />
         </div>
       </div>
@@ -233,7 +256,7 @@
         <label for="f-duration" class="field-label">Durée</label>
         <div class="flex flex-col sm:flex-row gap-2">
           <input id="f-duration" type="text" inputmode="decimal" autocomplete="off" class="field sm:w-32 flex-none" placeholder="1h30" />
-          <div class="flex flex-wrap gap-1.5" id="f-duration-chips">
+          <div class="grid grid-cols-6 gap-1.5 sm:flex sm:flex-wrap" id="f-duration-chips">
             <button type="button" class="chip" data-min="15">15 min</button>
             <button type="button" class="chip" data-min="30">30 min</button>
             <button type="button" class="chip" data-min="60">1 h</button>
@@ -264,8 +287,10 @@
       <div id="f-error" class="hidden notice notice-danger"></div>
     </div>
     <div class="modal-foot">
-      <button type="button" id="f-delete" class="btn btn-ghost text-red-600 mr-auto hidden">Supprimer</button>
-      <button type="button" class="btn btn-secondary" data-close>Annuler</button>
+      <button type="button" id="f-delete" class="btn btn-ghost text-red-600 hidden">Supprimer</button>
+      <button type="button" id="f-duplicate" class="btn btn-ghost hidden">Dupliquer</button>
+      <span class="mr-auto"></span>
+      <button type="button" id="f-submit-next" class="btn btn-secondary hidden sm:inline-flex" title="Enregistre et garde la fenêtre ouverte pour la suivante">Enregistrer et continuer</button>
       <button type="submit" id="f-submit" class="btn btn-primary">Enregistrer</button>
     </div>
   </form>
@@ -298,9 +323,9 @@
   </form>
 </div>
 
-<div id="toast" class="hidden fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
+<div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-11-28-01"></script>
-<script type="module" src="./app.js?v=2026-11-28-01"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-06-01"></script>
+<script type="module" src="./app.js?v=2026-12-06-01"></script>
 </body>
 </html>

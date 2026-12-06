@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-11-28-01';
+} from './firebase-config.js?v=2026-12-06-01';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -24,7 +24,7 @@ import {
   parseDuration,
   monthSummary,
   nessyInvoice,
-} from './billing.js?v=2026-11-28-01';
+} from './billing.js?v=2026-12-06-01';
 
 // =============================================================
 // Données
@@ -49,6 +49,7 @@ const STATE = {
   month: new Date().getMonth(),
   view: 'dashboard',
   filter: '',
+  search: '',
 };
 
 const MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
@@ -122,12 +123,23 @@ function paintIcons(root = document) {
   $$('[data-icon]', root).forEach((el) => { if (!el.firstChild) el.outerHTML = icon(el.dataset.icon); });
 }
 
-function toast(msg) {
+function toast(msg, action = null) {
   const t = $('#toast');
-  t.textContent = msg;
-  t.classList.remove('hidden');
+  t.innerHTML = `<span>${esc(msg)}</span>` + (action ? `<button class="font-semibold text-blue-300 hover:text-white">${esc(action.label)}</button>` : '');
+  if (action) $('button', t).addEventListener('click', () => { t.classList.add('hidden'); t.classList.remove('flex'); action.run(); });
+  t.classList.remove('hidden'); t.classList.add('flex');
   clearTimeout(t._t);
-  t._t = setTimeout(() => t.classList.add('hidden'), 2600);
+  t._t = setTimeout(() => { t.classList.add('hidden'); t.classList.remove('flex'); }, action ? 6000 : 2600);
+}
+
+// Une couleur stable par client, pour le repérer d'un coup d'œil dans la liste.
+const PALETTE = ['#0d9488', '#d97706', '#7c3aed', '#db2777', '#059669', '#dc2626', '#0891b2', '#65a30d', '#c2410c', '#4f46e5'];
+function clientColor(c) {
+  if (!c) return '#a1a1aa';
+  if (c.contract === 'nessy') return '#2563eb';
+  let h = 0;
+  for (const ch of String(c.id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
 }
 
 // =============================================================
@@ -318,6 +330,14 @@ function saveEntry(id, data) {
   STATE.entries.sort((a, b) => ms(a.date) - ms(b.date));
   render();
 }
+function restoreEntry(e) {
+  const { id, ...data } = e;
+  const payload = { ...data, userId: STATE.user.uid, date: Timestamp.fromDate(toDate(e.date) || new Date()) };
+  background(setDoc(doc(db, COL_ENTRIES, id), payload), 'Restauration de la prestation impossible');
+  upsertLocal(STATE.entries, e);
+  STATE.entries.sort((a, b) => ms(a.date) - ms(b.date));
+  render();
+}
 function removeEntry(id) {
   background(deleteDoc(doc(db, COL_ENTRIES, id)), 'Suppression de la prestation impossible');
   STATE.entries = STATE.entries.filter((e) => e.id !== id);
@@ -342,7 +362,7 @@ function render() {
   const entries = monthEntries();
   const summary = monthSummary(STATE.clients, entries);
   for (const [name, fn] of [['période', renderPeriod], ['indicateurs', renderKpis], ['nessy', renderNessy],
-    ['par client', renderByClient], ['prestations', renderEntries], ['clients', renderClients]]) {
+    ['par client', renderByClient], ['saisie rapide', () => populateQuick()], ['prestations', renderEntries], ['clients', renderClients]]) {
     try { fn(summary, entries); } catch (ex) { console.error(`[kopek] rendu « ${name} » en échec`, ex); }
   }
   const ready = STATE.clientsLoaded;
@@ -382,6 +402,7 @@ function renderNessy(summary) {
   $('#nessy-bar').classList.toggle('bg-emerald-600', inv.surplusH > 0);
   $('#nessy-bar').classList.toggle('bg-blue-600', !(inv.surplusH > 0));
   $('#nessy-mark-socle').style.left = `${(NESSY.socleHours / NESSY.minHoursEq) * 100}%`;
+  $('#nessy-tick').style.left = `${(NESSY.socleHours / NESSY.minHoursEq) * 100}%`;
   $('#nessy-total').textContent = EUR(inv.total);
   $('#nessy-hours').textContent = HOURS(inv.billedMinutes);
   $('#nessy-remaining').textContent = inv.remainingH > 0 ? `${FR(inv.remainingH)} h` : 'Atteint';
@@ -401,7 +422,8 @@ function renderByClient(summary) {
   $('#by-client-count').textContent = summary.rows.length ? `${summary.rows.length} client${summary.rows.length > 1 ? 's' : ''}` : '';
   if (!summary.rows.length) { box.innerHTML = '<div class="empty">Rien à facturer ce mois.</div>'; return; }
   box.innerHTML = summary.rows.map((r) => `
-    <button class="row w-full text-left hover:bg-zinc-50 transition" data-filter-client="${esc(r.client.id)}">
+    <button class="row w-full text-left hover:bg-zinc-50 transition ${STATE.filter === r.client.id ? 'bg-blue-50/60' : ''}" data-filter-client="${esc(r.client.id)}" title="Afficher uniquement ses prestations">
+      <span class="dot" style="background:${clientColor(r.client)}"></span>
       <div class="flex-1 min-w-0">
         <div class="font-medium truncate">${esc(r.client.name)}</div>
         <div class="text-xs text-zinc-500">${HOURS(r.billedMinutes)} · ${r.count} prestation${r.count > 1 ? 's' : ''}</div>
@@ -413,10 +435,22 @@ function renderByClient(summary) {
       <div class="font-semibold tabular-nums">${EUR(summary.total)}</div>
     </div>`;
   $$('[data-filter-client]', box).forEach((b) => b.addEventListener('click', () => {
-    STATE.filter = b.dataset.filterClient;
+    STATE.filter = STATE.filter === b.dataset.filterClient ? '' : b.dataset.filterClient;
     render();
-    $('#entries').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (STATE.filter && innerWidth < 1024) $('#entries').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }));
+}
+
+const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+function fmtDayHead(key) {
+  const d = new Date(`${key}T12:00:00`);
+  const today = inputDate(new Date());
+  const yesterday = inputDate(new Date(Date.now() - 864e5));
+  const label = d.toLocaleDateString('fr-BE', { weekday: 'long', day: 'numeric', month: 'long' });
+  if (key === today) return `Aujourd'hui · ${label}`;
+  if (key === yesterday) return `Hier · ${label}`;
+  return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
 function renderEntries(summary, entries) {
@@ -428,40 +462,87 @@ function renderEntries(summary, entries) {
     .map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   sel.value = STATE.filter;
 
-  const list = entries.filter((e) => !STATE.filter || e.clientId === STATE.filter).slice().reverse();
-  $('#entries-count').textContent = list.length ? `${list.length}` : '';
+  const q = fold(STATE.search);
+  const list = entries
+    .filter((e) => !STATE.filter || e.clientId === STATE.filter)
+    .filter((e) => !q || fold(e.description).includes(q) || fold(getClient(e.clientId)?.name).includes(q))
+    .slice()
+    .sort((a, b) => ms(b.date) - ms(a.date) || ms(b.createdAt) - ms(a.createdAt));
+  const filtered = list.length !== entries.length;
+  $('#entries-count').textContent = entries.length ? (filtered ? `${list.length} sur ${entries.length}` : `${entries.length}`) : '';
+
   const box = $('#entries');
   if (!list.length) {
-    box.innerHTML = `<div class="empty">Aucune prestation pour ${MONTHS[STATE.month].toLowerCase()} ${STATE.year}.<br>
-      <button class="btn btn-secondary mt-4" data-new>${icon('plus')}Ajouter une prestation</button></div>`;
-    $('[data-new]', box).addEventListener('click', () => openEntry());
+    box.innerHTML = entries.length
+      ? `<div class="empty">Aucune prestation ne correspond.<br><button class="btn btn-secondary mt-4" data-reset>Effacer les filtres</button></div>`
+      : `<div class="empty">Aucune prestation pour ${MONTHS[STATE.month].toLowerCase()} ${STATE.year}.<br>
+          <span class="hidden sm:inline">Utilisez la ligne de saisie ci-dessus, ou appuyez sur <kbd class="px-1.5 py-0.5 rounded border border-zinc-300 bg-white text-xs">N</kbd>.</span>
+          <button class="btn btn-secondary mt-4 sm:hidden" data-new>${icon('plus')}Ajouter une prestation</button></div>`;
+    $('[data-new]', box)?.addEventListener('click', () => openEntry());
+    $('[data-reset]', box)?.addEventListener('click', () => { STATE.filter = ''; STATE.search = ''; $('#entries-search').value = ''; render(); });
     return;
   }
-  box.innerHTML = list.map((e) => {
-    const c = getClient(e.clientId);
-    const flat = isFlat(e);
-    const rounded = !flat && (e.billedMinutes || 0) > (e.minutes || 0);
-    const detail = flat
-      ? 'Forfait'
-      : `${DUR(e.billedMinutes)}${rounded ? ` <span class="text-zinc-400">(${DUR(e.minutes)} réel)</span>` : ''} · ${FR(e.rate, 0)} €/h`;
-    return `<div class="row group" data-id="${esc(e.id)}">
-      <div class="w-14 sm:w-24 flex-none text-sm text-zinc-500 tabular-nums sm:whitespace-nowrap">${esc(fmtDay(e.date))}</div>
-      <button class="flex-1 min-w-0 text-left" data-edit>
-        <div class="truncate">${esc(e.description) || '<span class="text-zinc-400">Sans description</span>'}</div>
-        <div class="text-xs text-zinc-500 truncate">${esc(c ? c.name : 'Client supprimé')} · ${detail}</div>
-      </button>
-      <div class="text-right tabular-nums font-medium flex-none">${EUR(entryAmount(e))}</div>
-      <div class="flex-none flex items-center sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition">
-        <button class="btn-icon-sm" data-dup title="Dupliquer" aria-label="Dupliquer">${icon('copy')}</button>
-        <button class="btn-icon-sm hidden sm:inline-flex" data-edit title="Modifier" aria-label="Modifier">${icon('pencil')}</button>
-      </div>
-    </div>`;
-  }).join('');
-  $$('.row[data-id]', box).forEach((row) => {
+
+  const days = new Map();
+  for (const e of list) {
+    const k = inputDate(e.date);
+    if (!days.has(k)) days.set(k, []);
+    days.get(k).push(e);
+  }
+  let html = '';
+  for (const [key, items] of days) {
+    const min = items.reduce((s, e) => s + (isFlat(e) ? 0 : e.billedMinutes || 0), 0);
+    const eur = items.reduce((s, e) => s + entryAmount(e), 0);
+    html += `<div class="day-head"><span class="font-medium text-zinc-700">${esc(fmtDayHead(key))}</span>
+      <span class="tabular-nums">${min ? DUR(min) + ' · ' : ''}${EUR(eur)}</span></div>`;
+    html += items.map((e) => {
+      const c = getClient(e.clientId);
+      const flat = isFlat(e);
+      const rounded = !flat && (e.billedMinutes || 0) > (e.minutes || 0);
+      const meta = [esc(c ? c.name : 'Client supprimé'), flat ? 'Forfait' : `${FR(e.rate, 0)} €/h`].join(' · ');
+      return `<div class="entry group" data-id="${esc(e.id)}" tabindex="0" role="button" aria-label="Modifier : ${esc(e.description)}">
+        <span class="dot" style="background:${clientColor(c)}"></span>
+        <div class="flex-1 min-w-0">
+          <div class="truncate">${esc(e.description) || '<span class="text-zinc-400">Sans description</span>'}</div>
+          <div class="text-xs text-zinc-500 truncate">${meta}</div>
+        </div>
+        <div class="text-right flex-none tabular-nums">
+          <div class="font-medium">${EUR(entryAmount(e))}</div>
+          <div class="text-xs text-zinc-500" ${rounded ? `title="${DUR(e.minutes)} réellement prestées, arrondi au quart d'heure"` : ''}>${flat ? (e.minutes ? DUR(e.minutes) : '') : DUR(e.billedMinutes)}${rounded ? '<span class="text-amber-600">*</span>' : ''}</div>
+        </div>
+        <div class="hidden sm:flex flex-none items-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition">
+          <button class="btn-icon-sm" data-dup title="Dupliquer à aujourd'hui" aria-label="Dupliquer">${icon('copy')}</button>
+          <button class="btn-icon-sm hover:text-red-600" data-del title="Supprimer" aria-label="Supprimer">${icon('trash')}</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+  if (list.some((e) => !isFlat(e) && (e.billedMinutes || 0) > (e.minutes || 0))) {
+    html += `<div class="px-4 sm:px-5 py-2.5 text-xs text-zinc-500 border-t border-zinc-100"><span class="text-amber-600">*</span> arrondi au quart d'heure supérieur</div>`;
+  }
+  box.innerHTML = html;
+  $$('.entry', box).forEach((row) => {
     const e = STATE.entries.find((x) => x.id === row.dataset.id);
-    $$('[data-edit]', row).forEach((b) => b.addEventListener('click', () => openEntry(e)));
-    $('[data-dup]', row).addEventListener('click', () => openEntry(e, { duplicate: true }));
+    row.addEventListener('click', (ev) => { if (!ev.target.closest('button')) openEntry(e); });
+    row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target === row) openEntry(e); });
+    $('[data-dup]', row).addEventListener('click', () => duplicateToday(e));
+    $('[data-del]', row).addEventListener('click', () => deleteWithUndo(e));
   });
+}
+
+// Dupliquer = refaire la même tâche aujourd'hui : on enregistre directement,
+// sans fenêtre. La copie apparaît en tête de liste, modifiable d'un clic.
+function duplicateToday(e) {
+  const { id, userId, createdAt, ...data } = e;
+  saveEntry(null, { ...data, date: new Date(`${inputDate(new Date())}T12:00:00`) });
+  const now = new Date();
+  if (now.getFullYear() !== STATE.year || now.getMonth() !== STATE.month) { STATE.year = now.getFullYear(); STATE.month = now.getMonth(); render(); }
+  toast('Prestation dupliquée à aujourd\'hui');
+}
+
+function deleteWithUndo(e) {
+  removeEntry(e.id);
+  toast('Prestation supprimée', { label: 'Annuler', run: () => { restoreEntry(e); toast('Prestation restaurée'); } });
 }
 
 function renderClients() {
@@ -516,23 +597,26 @@ function populateClientSelect(selectedId) {
   if (selectedId && list.some((c) => c.id === selectedId)) $('#f-client').value = selectedId;
 }
 
-function openEntry(entry = null, { duplicate = false } = {}) {
+function openEntry(entry = null, { duplicate = false, keepDate = false, fromQuick = false } = {}) {
   if (!STATE.clientsLoaded) return;
   FORM.id = entry && !duplicate ? entry.id : null;
   FORM.type = entry && isFlat(entry) ? 'flat' : 'hourly';
-  FORM.priceTouched = !!entry;
+  FORM.priceTouched = !!(entry && (entry.rate || isFlat(entry)));
+  FORM.fromQuick = fromQuick;
   const wanted = entry?.clientId || (STATE.filter || store(LAST_CLIENT)) || nessyClient()?.id;
   populateClientSelect(wanted);
   $('#entry-title').textContent = FORM.id ? 'Modifier la prestation' : 'Nouvelle prestation';
-  $('#f-date').value = inputDate(entry && !duplicate ? entry.date : new Date());
+  $('#f-date').value = inputDate(entry && (!duplicate || keepDate) ? entry.date : new Date());
   $('#f-desc').value = entry?.description || '';
   $('#f-duration').value = entry?.minutes ? DUR(entry.minutes).replace(/\s/g, '').replace('min', 'm') : '';
-  $('#f-price').value = entry ? (isFlat(entry) ? entry.flatPrice : entry.rate) : clientRate($('#f-client').value);
+  $('#f-price').value = FORM.priceTouched ? (isFlat(entry) ? entry.flatPrice : entry.rate) : clientRate($('#f-client').value);
   $('#f-delete').classList.toggle('hidden', !FORM.id);
+  $('#f-duplicate').classList.toggle('hidden', !FORM.id);
+  $('#f-submit-next').classList.toggle('sm:inline-flex', !FORM.id);
   $('#f-error').classList.add('hidden');
   refreshDescSuggestions();
   refreshForm();
-  openModal('#entry-modal', entry ? '#f-duration' : '#f-desc');
+  openModal('#entry-modal', entry?.description ? '#f-duration' : '#f-desc');
 }
 
 function clientRate(id) {
@@ -563,8 +647,7 @@ function refreshForm() {
   $('#f-summary-amount').textContent = EUR(amount);
 }
 
-function refreshDescSuggestions() {
-  const cid = $('#f-client').value;
+function refreshDescList(listSel, cid) {
   const seen = new Set();
   const out = [];
   for (let i = STATE.entries.length - 1; i >= 0 && out.length < 15; i--) {
@@ -573,8 +656,9 @@ function refreshDescSuggestions() {
     const d = (e.description || '').trim();
     if (d && !seen.has(d)) { seen.add(d); out.push(d); }
   }
-  $('#f-desc-list').innerHTML = out.map((d) => `<option value="${esc(d)}"></option>`).join('');
+  $(listSel).innerHTML = out.map((d) => `<option value="${esc(d)}"></option>`).join('');
 }
+const refreshDescSuggestions = () => refreshDescList('#f-desc-list', $('#f-client').value);
 
 function formError(msg, focus) {
   $('#f-error').textContent = msg;
@@ -582,8 +666,8 @@ function formError(msg, focus) {
   if (focus) $(focus).focus();
 }
 
-function submitEntry(e) {
-  e.preventDefault();
+function submitEntry(e, { keepOpen = false } = {}) {
+  e?.preventDefault();
   let clientId = $('#f-client').value;
   if (clientId === '__new__') return formError('Choisissez un client.', '#f-client');
   const description = $('#f-desc').value.trim();
@@ -606,32 +690,139 @@ function submitEntry(e) {
     flatPrice: FORM.type === 'flat' ? price : null,
   });
   store(LAST_CLIENT, clientId);
+  if (FORM.fromQuick) { $('#q-desc').value = ''; $('#q-duration').value = ''; refreshQuick(); }
   const d = new Date(`${date}T12:00:00`);
   if (d.getFullYear() !== STATE.year || d.getMonth() !== STATE.month) {
     STATE.year = d.getFullYear(); STATE.month = d.getMonth();
     render();
   }
-  closeModals();
   hideError();
   toast(FORM.id ? 'Prestation mise à jour' : 'Prestation enregistrée');
+  if (keepOpen) {
+    // Même client, même date : on enchaîne la suivante.
+    FORM.id = null;
+    $('#f-desc').value = '';
+    $('#f-duration').value = '';
+    $('#f-error').classList.add('hidden');
+    refreshDescSuggestions();
+    refreshForm();
+    $('#f-desc').focus();
+    return;
+  }
+  closeModals();
+}
+
+// =============================================================
+// Saisie rapide (ordinateur) : une ligne, Entrée pour enregistrer
+// =============================================================
+const QUICK = { date: null, clientsKey: '' };
+const dayOffset = (n) => inputDate(new Date(Date.now() + n * 864e5));
+
+function populateQuick(force = false) {
+  if (!QUICK.date) QUICK.date = dayOffset(0);
+  const list = STATE.clients.filter((c) => !c.archived);
+  const key = list.map((c) => c.id + c.name).join('|');
+  const sel = $('#q-client');
+  if (force || key !== QUICK.clientsKey) {
+    const prev = sel.value;
+    QUICK.clientsKey = key;
+    sel.innerHTML = list.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('') + '<option value="__new__">Nouveau client…</option>';
+    const last = store(LAST_CLIENT);
+    const want = [prev, last, nessyClient()?.id].find((id) => id && list.some((c) => c.id === id));
+    if (want) sel.value = want;
+    refreshDescList('#q-desc-list', sel.value);
+  }
+  const today = dayOffset(0), yesterday = dayOffset(-1);
+  $$('#quick-form [data-offset]').forEach((b) => b.setAttribute('aria-pressed', String(QUICK.date === (b.dataset.offset === '0' ? today : yesterday))));
+  $('#q-date').value = QUICK.date;
+  $('#q-date').dataset.active = String(QUICK.date !== today && QUICK.date !== yesterday);
+  refreshQuick();
+}
+
+function refreshQuick() {
+  const minutes = parseDuration($('#q-duration').value);
+  const raw = $('#q-duration').value.trim();
+  const hint = $('#q-hint');
+  if (!raw) { hint.textContent = ''; return; }
+  if (!minutes) { hint.textContent = 'Durée illisible (ex. 1h30)'; return; }
+  const b = billedMinutes(minutes);
+  const rate = clientRate($('#q-client').value);
+  hint.textContent = `${DUR(b)}${b > minutes ? ' (arrondi)' : ''} × ${FR(rate, 0)} € = ${EUR((b / 60) * rate)}`;
+}
+
+function quickError(msg, focus) {
+  $('#q-error').textContent = msg;
+  $('#q-error').classList.remove('hidden');
+  if (focus) $(focus).focus();
+}
+
+function submitQuick(e) {
+  e.preventDefault();
+  $('#q-error').classList.add('hidden');
+  const clientId = $('#q-client').value;
+  const description = $('#q-desc').value.trim();
+  const minutes = parseDuration($('#q-duration').value);
+  if (!getClient(clientId)) return quickError('Choisissez un client.', '#q-client');
+  if (!description) return quickError('Ajoutez une description.', '#q-desc');
+  if (!minutes) return quickError('Indiquez une durée, par exemple 1h30.', '#q-duration');
+  const date = new Date(`${QUICK.date}T12:00:00`);
+  saveEntry(null, {
+    clientId, date, description, minutes,
+    billedMinutes: billedMinutes(minutes),
+    rate: clientRate(clientId),
+    flatPrice: null,
+  });
+  store(LAST_CLIENT, clientId);
+  if (date.getFullYear() !== STATE.year || date.getMonth() !== STATE.month) {
+    STATE.year = date.getFullYear(); STATE.month = date.getMonth();
+    render();
+  }
+  $('#q-desc').value = '';
+  $('#q-duration').value = '';
+  refreshDescList('#q-desc-list', clientId);
+  refreshQuick();
+  hideError();
+  $('#q-desc').focus();
+  toast('Prestation ajoutée');
+}
+
+function bindQuick() {
+  $('#quick-form').addEventListener('submit', submitQuick);
+  $('#q-duration').addEventListener('input', refreshQuick);
+  $('#q-client').addEventListener('change', () => {
+    if ($('#q-client').value === '__new__') { openClient(null, { target: 'quick' }); return; }
+    store(LAST_CLIENT, $('#q-client').value);
+    refreshDescList('#q-desc-list', $('#q-client').value);
+    refreshQuick();
+  });
+  $$('#quick-form [data-offset]').forEach((b) => b.addEventListener('click', () => { QUICK.date = dayOffset(+b.dataset.offset); populateQuick(); }));
+  $('#q-date').addEventListener('change', (e) => { if (e.target.value) { QUICK.date = e.target.value; populateQuick(); } });
+  $('#q-more').addEventListener('click', () => {
+    openEntry({
+      clientId: $('#q-client').value,
+      description: $('#q-desc').value.trim(),
+      minutes: parseDuration($('#q-duration').value),
+      date: new Date(`${QUICK.date}T12:00:00`),
+    }, { duplicate: true, keepDate: true, fromQuick: true });
+  });
 }
 
 // =============================================================
 // Fenêtre « client »
 // =============================================================
 let editingClient = null;
-let clientReturnToEntry = false;
+let clientTarget = null;   // 'entry' | 'quick' | null
 
-function openClient(client = null, { fromEntry = false } = {}) {
+function openClient(client = null, { target = null } = {}) {
   editingClient = client;
-  clientReturnToEntry = fromEntry;
+  clientTarget = target;
   $('#client-title').textContent = client ? 'Modifier le client' : 'Nouveau client';
   $('#c-name').value = client?.name || '';
   $('#c-rate').value = client?.rate ?? NESSY.regieRate;
   $('#c-rate').disabled = isNessy(client);
   $('#c-rate-hint').classList.toggle('hidden', !isNessy(client));
   $('#c-error').classList.add('hidden');
-  openModal('#client-modal', '#c-name', { stack: fromEntry });
+  openModal('#client-modal', '#c-name', { stack: target === 'entry' });
 }
 
 function submitClient(e) {
@@ -648,7 +839,14 @@ function submitClient(e) {
   const id = saveClient(editingClient?.id || null, data);
   $('#client-modal').classList.add('hidden');
   toast(editingClient ? 'Client mis à jour' : 'Client créé');
-  if (clientReturnToEntry) {
+  if (clientTarget === 'quick') {
+    store(LAST_CLIENT, id);
+    populateQuick(true);
+    $('#q-client').value = id;
+    refreshQuick();
+    $('#q-desc').focus();
+  }
+  if (clientTarget === 'entry') {
     populateClientSelect(id);
     if (!FORM.priceTouched && FORM.type === 'hourly') $('#f-price').value = clientRate(id);
     refreshDescSuggestions();
@@ -664,14 +862,22 @@ function openModal(sel, focusSel, { stack = false } = {}) {
   if (!stack) closeModals();
   $(sel).classList.remove('hidden');
   document.body.style.overflow = 'hidden';
-  if (focusSel && matchMedia('(pointer: fine)').matches) setTimeout(() => $(focusSel)?.focus(), 30);
+  // Le curseur n'est placé que si l'utilisateur n'a pas déjà cliqué ailleurs dans la fenêtre.
+  if (focusSel && matchMedia('(pointer: fine)').matches) {
+    setTimeout(() => { if (!$(sel).contains(document.activeElement)) $(focusSel)?.focus(); }, 30);
+  }
 }
 function closeModals() {
   $$('.modal').forEach((m) => m.classList.add('hidden'));
   document.body.style.overflow = '';
 }
 function closeTopModal() {
-  if (!$('#client-modal').classList.contains('hidden') && clientReturnToEntry) {
+  if (!$('#client-modal').classList.contains('hidden') && clientTarget === 'quick') {
+    closeModals();
+    populateQuick(true);
+    return;
+  }
+  if (!$('#client-modal').classList.contains('hidden') && clientTarget === 'entry') {
     $('#client-modal').classList.add('hidden');
     if ($('#f-client').value === '__new__') populateClientSelect(nessyClient()?.id);
     return;
@@ -731,6 +937,7 @@ function bindUi() {
   $('#next-month').addEventListener('click', () => shiftMonth(1));
   $('#this-month').addEventListener('click', () => { const n = new Date(); STATE.year = n.getFullYear(); STATE.month = n.getMonth(); STATE.filter = ''; render(); });
   $('#entries-filter').addEventListener('change', (e) => { STATE.filter = e.target.value; render(); });
+  $('#entries-search').addEventListener('input', (e) => { STATE.search = e.target.value; render(); });
   $('#btn-export').addEventListener('click', exportCsv);
   $('#btn-new-entry').addEventListener('click', () => openEntry());
   $('#fab-new-entry').addEventListener('click', () => openEntry());
@@ -740,7 +947,7 @@ function bindUi() {
   $('#entry-form').addEventListener('submit', submitEntry);
   $('#client-form').addEventListener('submit', submitClient);
   $('#f-client').addEventListener('change', () => {
-    if ($('#f-client').value === '__new__') { openClient(null, { fromEntry: true }); return; }
+    if ($('#f-client').value === '__new__') { openClient(null, { target: 'entry' }); return; }
     if (FORM.type === 'hourly' && !FORM.priceTouched) $('#f-price').value = clientRate($('#f-client').value);
     refreshDescSuggestions();
     refreshForm();
@@ -760,19 +967,34 @@ function bindUi() {
     if (FORM.type === 'flat') $('#f-price').focus();
   }));
   $('#f-delete').addEventListener('click', () => {
-    if (!FORM.id || !confirm('Supprimer cette prestation ?')) return;
-    removeEntry(FORM.id);
+    const e = STATE.entries.find((x) => x.id === FORM.id);
+    if (!e) return;
     closeModals();
-    toast('Prestation supprimée');
+    deleteWithUndo(e);
   });
+  $('#f-duplicate').addEventListener('click', () => {
+    const e = STATE.entries.find((x) => x.id === FORM.id);
+    if (e) openEntry(e, { duplicate: true });
+  });
+  $('#f-submit-next').addEventListener('click', () => submitEntry(null, { keepOpen: true }));
+  $$('[data-foffset]').forEach((b) => b.addEventListener('click', () => {
+    $('#f-date').value = inputDate(new Date(Date.now() + Number(b.dataset.foffset) * 864e5));
+  }));
+  bindQuick();
 
   $$('[data-close]').forEach((b) => b.addEventListener('click', closeTopModal));
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && anyModalOpen()) { closeTopModal(); return; }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
-    if (!typing && !anyModalOpen() && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'n' || e.key === 'N') && STATE.user) {
-      e.preventDefault();
-      openEntry();
+    if (!typing && !anyModalOpen() && !e.metaKey && !e.ctrlKey && !e.altKey && STATE.user && STATE.view === 'dashboard') {
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        // Sur ordinateur, la ligne de saisie rapide suffit : on y place le curseur.
+        if ($('#quick-form').offsetParent) $('#q-desc').focus(); else openEntry();
+      } else if (e.key === '/') {
+        e.preventDefault();
+        $('#entries-search').focus();
+      }
     }
   });
 }

@@ -30,7 +30,7 @@
   .field:disabled { @apply bg-zinc-50 text-zinc-500; }
   .field-label { @apply block text-sm font-medium text-zinc-700 mb-1.5; }
 
-  .chip { @apply h-10 px-3 rounded-lg border border-zinc-200 bg-white text-sm text-zinc-700 hover:border-zinc-400 transition tabular-nums; }
+  .chip { @apply h-10 px-1 sm:px-3 whitespace-nowrap rounded-lg border border-zinc-200 bg-white text-sm text-zinc-700 hover:border-zinc-400 transition tabular-nums; }
   .chip[aria-pressed="true"] { @apply border-blue-600 bg-blue-50 text-blue-700; }
 
   .segmented { @apply grid grid-cols-2 p-1 h-10 rounded-lg bg-zinc-100; }
@@ -57,6 +57,14 @@
   .modal-body { @apply px-5 py-5 overflow-y-auto; }
   .modal-foot { @apply flex items-center justify-end gap-2 px-5 py-3 border-t border-zinc-200 flex-none pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3; }
 
+  .dot { @apply inline-block w-2 h-2 rounded-full flex-none; }
+  .qdate { @apply h-7 px-2 rounded-md text-zinc-600 hover:bg-zinc-200/70 transition; }
+  .qdate[aria-pressed="true"] { @apply bg-white text-zinc-900 font-medium shadow-sm ring-1 ring-zinc-200; }
+  .qdate-input { @apply h-7 px-2 rounded-md border border-transparent bg-transparent text-xs text-zinc-600 hover:border-zinc-300 focus:outline-none focus:border-blue-600; }
+  .qdate-input[data-active="true"] { @apply bg-white text-zinc-900 font-medium border-zinc-200; }
+  .day-head { @apply flex items-center justify-between gap-3 px-4 sm:px-5 py-2 bg-zinc-50 border-y border-zinc-100 text-xs text-zinc-500 sticky top-14 z-10; }
+  .day-head:first-child { @apply border-t-0; }
+  .entry { @apply flex items-center gap-3 px-4 sm:px-5 py-3 border-b border-zinc-100 last:border-b-0 hover:bg-zinc-50/70 transition cursor-pointer; }
   .row { @apply flex items-center gap-4 px-5 py-3 border-b border-zinc-100 last:border-b-0; }
   .empty { @apply px-5 py-12 text-center text-sm text-zinc-500; }
 }
