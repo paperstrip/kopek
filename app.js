@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-06-02';
+} from './firebase-config.js?v=2026-12-06-03';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -24,7 +24,7 @@ import {
   parseDuration,
   monthSummary,
   nessyInvoice,
-} from './billing.js?v=2026-12-06-02';
+} from './billing.js?v=2026-12-06-03';
 
 // =============================================================
 // Données
@@ -75,6 +75,12 @@ function DUR(min) {
   if (!h) return `${r} min`;
   return r ? `${h} h ${String(r).padStart(2, '0')}` : `${h} h`;
 }
+/** Lit un montant saisi à la belge : « 1 250,50 », « 80 € », « 95.5 ». NaN si illisible. */
+function parseAmount(v) {
+  const t = String(v ?? '').replace(/[\s\u00a0€]/g, '').replace(',', '.');
+  return t === '' ? NaN : Number(t);
+}
+const amountInput = (n) => (n == null || n === '' ? '' : String(n).replace('.', ','));
 const HOURS = (min) => `${FR((min || 0) / 60)} h`;
 /** « réel 1 h 20 » quand le temps réel diffère du temps facturé, sinon rien. */
 const REAL = (real, billed) => (real && billed && real !== billed ? `réel ${DUR(real)}` : '');
@@ -365,7 +371,7 @@ function render() {
   const entries = monthEntries();
   const summary = monthSummary(STATE.clients, entries);
   for (const [name, fn] of [['période', renderPeriod], ['indicateurs', renderKpis], ['nessy', renderNessy],
-    ['par client', renderByClient], ['saisie rapide', () => populateQuick()], ['prestations', renderEntries], ['clients', renderClients]]) {
+    ['par client', renderByClient], ['saisie rapide', () => populateQuick()], ['prestations', renderEntries], ['export', renderExportLabel], ['clients', renderClients]]) {
     try { fn(summary, entries); } catch (ex) { console.error(`[kopek] rendu « ${name} » en échec`, ex); }
   }
   const ready = STATE.clientsLoaded;
@@ -619,7 +625,7 @@ function openEntry(entry = null, { duplicate = false, keepDate = false, fromQuic
   $('#f-date').value = inputDate(entry && (!duplicate || keepDate) ? entry.date : new Date());
   $('#f-desc').value = entry?.description || '';
   $('#f-duration').value = entry?.minutes ? DUR(entry.minutes).replace(/\s/g, '').replace('min', 'm') : '';
-  $('#f-price').value = FORM.priceTouched ? (isFlat(entry) ? entry.flatPrice : entry.rate) : clientRate($('#f-client').value);
+  $('#f-price').value = amountInput(FORM.priceTouched ? (isFlat(entry) ? entry.flatPrice : entry.rate) : clientRate($('#f-client').value));
   $('#f-delete').classList.toggle('hidden', !FORM.id);
   $('#f-duplicate').classList.toggle('hidden', !FORM.id);
   $('#f-submit-next').classList.toggle('sm:inline-flex', !FORM.id);
@@ -648,7 +654,7 @@ function refreshForm() {
     hint.textContent = b > minutes ? `${DUR(minutes)} réelles, ${DUR(b)} facturées (arrondi au quart d'heure)` : `${DUR(b)} facturées`;
   }
 
-  const price = parseFloat($('#f-price').value) || 0;
+  const price = parseAmount($('#f-price').value) || 0;
   const amount = FORM.type === 'flat' ? price : (billedMinutes(minutes) / 60) * price;
   const c = getClient($('#f-client').value);
   $('#f-summary-left').textContent = isNessy(c)
@@ -682,7 +688,7 @@ function submitEntry(e, { keepOpen = false } = {}) {
   if (clientId === '__new__') return formError('Choisissez un client.', '#f-client');
   const description = $('#f-desc').value.trim();
   const minutes = parseDuration($('#f-duration').value);
-  const price = parseFloat(String($('#f-price').value).replace(',', '.'));
+  const price = parseAmount($('#f-price').value);
   const date = $('#f-date').value;
   if (!clientId || !getClient(clientId)) return formError('Choisissez un client.', '#f-client');
   if (!date) return formError('Indiquez la date.', '#f-date');
@@ -828,7 +834,7 @@ function openClient(client = null, { target = null } = {}) {
   clientTarget = target;
   $('#client-title').textContent = client ? 'Modifier le client' : 'Nouveau client';
   $('#c-name').value = client?.name || '';
-  $('#c-rate').value = client?.rate ?? NESSY.regieRate;
+  $('#c-rate').value = amountInput(client?.rate ?? NESSY.regieRate);
   $('#c-rate').disabled = isNessy(client);
   $('#c-rate-hint').classList.toggle('hidden', !isNessy(client));
   $('#c-error').classList.add('hidden');
@@ -838,7 +844,7 @@ function openClient(client = null, { target = null } = {}) {
 function submitClient(e) {
   e.preventDefault();
   const name = $('#c-name').value.trim();
-  const rate = parseFloat(String($('#c-rate').value).replace(',', '.'));
+  const rate = parseAmount($('#c-rate').value);
   const err = $('#c-error');
   const fail = (m) => { err.textContent = m; err.classList.remove('hidden'); };
   if (!name) return fail('Indiquez le nom du client.');
@@ -858,7 +864,7 @@ function submitClient(e) {
   }
   if (clientTarget === 'entry') {
     populateClientSelect(id);
-    if (!FORM.priceTouched && FORM.type === 'hourly') $('#f-price').value = clientRate(id);
+    if (!FORM.priceTouched && FORM.type === 'hourly') $('#f-price').value = amountInput(clientRate(id));
     refreshDescSuggestions();
     refreshForm();
     $('#f-desc').focus();
@@ -899,14 +905,25 @@ const anyModalOpen = () => $$('.modal').some((m) => !m.classList.contains('hidde
 // =============================================================
 // Export CSV (séparateur « ; » et virgule décimale : Excel en fr-BE)
 // =============================================================
+/** Cellule CSV : guillemets si besoin, et neutralisation des formules (=, +, -, @)
+ * qu'Excel exécuterait sinon à l'ouverture du fichier. */
+function csvCell(v) {
+  let s = String(v ?? '');
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+const slug = (s) => fold(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
 function exportCsv() {
-  const entries = monthEntries();
+  const client = STATE.filter ? getClient(STATE.filter) : null;
+  const entries = monthEntries().filter((e) => !client || e.clientId === client.id);
   const summary = monthSummary(STATE.clients, entries);
   const num = (n, d = 2) => Number(n || 0).toFixed(d).replace('.', ',');
+  const day = (v) => { const d = toDate(v); return d ? d.toLocaleDateString('fr-BE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''; };
   const rows = [['Date', 'Client', 'Description', 'Minutes réelles', 'Minutes facturées', 'Heures facturées', 'Type', 'Taux (€/h)', 'Montant HTVA (€)']];
   for (const e of entries) {
     const c = getClient(e.clientId);
-    rows.push([inputDate(e.date), c?.name || 'Client supprimé', e.description || '', e.minutes || 0, isFlat(e) ? 0 : e.billedMinutes || 0,
+    rows.push([day(e.date), c?.name || 'Client supprimé', e.description || '', e.minutes || 0, isFlat(e) ? 0 : e.billedMinutes || 0,
       num(isFlat(e) ? 0 : (e.billedMinutes || 0) / 60), isFlat(e) ? 'Forfait' : 'Horaire', isFlat(e) ? '' : num(e.rate), num(entryAmount(e))]);
   }
   rows.push([]);
@@ -914,20 +931,23 @@ function exportCsv() {
   rows.push(['Client', 'Heures facturées', 'Montant à facturer HTVA (€)', 'Heures réelles (info)']);
   for (const r of summary.rows) {
     rows.push([r.client.name, num(r.billedMinutes / 60), num(r.amount), num(r.realHourly / 60)]);
-    if (r.nessy && r.nessy.topUp > 0) rows.push([`  dont complément au minimum garanti`, '', num(r.nessy.topUp)]);
+    if (r.nessy && r.nessy.topUp > 0) rows.push(['  dont complément au minimum garanti', '', num(r.nessy.topUp)]);
   }
-  rows.push(['Total', num(summary.billedMinutes / 60), num(summary.total), num(summary.realHourly / 60)]);
+  if (!client) rows.push(['Total', num(summary.billedMinutes / 60), num(summary.total), num(summary.realHourly / 60)]);
 
-  const csv = rows.map((r) => r.map((v) => {
-    const s = String(v ?? '');
-    return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  }).join(';')).join('\r\n');
+  const csv = rows.map((r) => r.map(csvCell).join(';')).join('\r\n');
   const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = `kopek_${STATE.year}-${String(STATE.month + 1).padStart(2, '0')}.csv`;
+  a.download = `kopek_${STATE.year}-${String(STATE.month + 1).padStart(2, '0')}${client ? '_' + slug(client.name) : ''}.csv`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toast(client ? `Export de ${client.name} téléchargé` : 'Export du mois téléchargé');
+}
+
+function renderExportLabel() {
+  const c = STATE.filter ? getClient(STATE.filter) : null;
+  $('#btn-export-label').textContent = c ? `Exporter ${c.name} (CSV)` : 'Exporter le mois (CSV)';
 }
 
 // =============================================================
@@ -958,7 +978,7 @@ function bindUi() {
   $('#client-form').addEventListener('submit', submitClient);
   $('#f-client').addEventListener('change', () => {
     if ($('#f-client').value === '__new__') { openClient(null, { target: 'entry' }); return; }
-    if (FORM.type === 'hourly' && !FORM.priceTouched) $('#f-price').value = clientRate($('#f-client').value);
+    if (FORM.type === 'hourly' && !FORM.priceTouched) $('#f-price').value = amountInput(clientRate($('#f-client').value));
     refreshDescSuggestions();
     refreshForm();
   });
@@ -972,7 +992,7 @@ function bindUi() {
     if (FORM.type === b.dataset.type) return;
     FORM.type = b.dataset.type;
     FORM.priceTouched = false;
-    $('#f-price').value = FORM.type === 'hourly' ? clientRate($('#f-client').value) : '';
+    $('#f-price').value = FORM.type === 'hourly' ? amountInput(clientRate($('#f-client').value)) : '';
     refreshForm();
     if (FORM.type === 'flat') $('#f-price').focus();
   }));
