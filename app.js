@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-14-02';
+} from './firebase-config.js?v=2026-12-14-03';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,9 +30,9 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-14-02';
+} from './billing.js?v=2026-12-14-03';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState } from './functions/pilotage-core.js?v=2026-12-14-02';
+import { localSyncState } from './functions/pilotage-core.js?v=2026-12-14-03';
 
 // =============================================================
 // Données
@@ -866,7 +866,7 @@ function renderPilotagePanel() {
     box.innerHTML = '<div class="notice bg-zinc-50 text-zinc-700 border border-zinc-200">Pas encore connecté. Suivez les étapes « Pilotage » du README (tout se fait depuis le téléphone), puis lancez une première synchronisation.</div>';
   } else {
     const fmt = (v) => toDate(v)?.toLocaleString('fr-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) || '—';
-    const who = p.me?.name || p.me?.user?.name || p.me?.email || '';
+    const who = p.me?.user?.display_name || p.me?.display_name || p.me?.name || p.me?.user?.name || p.me?.email || '';
     const c = pilotageCounts();
     const last = p.lastSync;
     box.innerHTML = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
