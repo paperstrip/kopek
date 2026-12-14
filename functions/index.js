@@ -41,6 +41,10 @@ export const syncEntryToPilotage = onDocumentWritten(
     if (result.log) {
       await db.collection('kopek_pilotage_log').add({ userId: owner, at: FieldValue.serverTimestamp(), ...result.log });
     }
+    if (after && result.remove) {
+      await event.data.after.ref.delete().catch(() => {});
+      return;
+    }
     if (after && result.sync !== undefined) {
       // update() échoue si la prestation a été supprimée entre-temps : sans gravité.
       await event.data.after.ref.update({ sync: result.sync }).catch(() => {});

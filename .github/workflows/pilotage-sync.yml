@@ -1,0 +1,48 @@
+# Synchronisation MANUELLE Kopek → Pilotage (Nessy).
+# Se lance depuis l'onglet Actions de GitHub (ou l'app GitHub) : « Run workflow ».
+# Secrets requis (Settings → Secrets and variables → Actions → Secrets) :
+#   FIREBASE_SERVICE_ACCOUNT, PILOTAGE_KEY, PILOTAGE_OWNER_UID — voir README.
+name: Synchroniser Pilotage
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Que synchroniser ?
+        type: choice
+        options:
+          - Projets et prestations
+          - Projets seulement
+        default: Projets et prestations
+
+# Deux lancements rapprochés ne tournent jamais en même temps.
+concurrency:
+  group: pilotage-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Dépendances
+        working-directory: functions
+        run: npm install --no-audit --no-fund
+      - name: Tests de la synchronisation
+        working-directory: functions
+        run: npm test
+      - name: Synchroniser
+        working-directory: functions
+        run: node sync-job.js
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          PILOTAGE_KEY: ${{ secrets.PILOTAGE_KEY }}
+          PILOTAGE_OWNER_UID: ${{ secrets.PILOTAGE_OWNER_UID }}
+          SYNC_MODE: ${{ inputs.mode }}

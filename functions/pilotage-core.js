@@ -107,6 +107,17 @@ export async function syncEntry({ before, after, entryId, ctx, now = new Date() 
   // après une suppression, on reprend celui de la version effacée.
   const prevId = (after ? after.sync?.pilotageId : before?.sync?.pilotageId) ?? null;
 
+  // Marquée supprimée dans Kopek (suppression « douce ») : on la retire de
+  // Pilotage, puis la prestation peut être effacée (`remove`).
+  if (after && after.deleted) {
+    if (!prevId) return { remove: true };
+    const r = await callPilotage(ctx, 'DELETE', `/time-entries/${encodeURIComponent(prevId)}`);
+    if (r.ok || r.status === 404) return { remove: true };
+    const message = `Suppression refusée par Pilotage : ${r.error.message}`;
+    if (after.sync?.state === 'error' && after.sync?.message === message) return { sync: undefined };
+    return { sync: { ...(after.sync || {}), state: 'error', message, pilotageId: prevId, at: now, retryable: TRANSIENT.has(r.status) } };
+  }
+
   // Supprimée dans Kopek, ou plus pour Nessy : on la retire de Pilotage.
   if (!after || !isNessyEntry(after)) {
     if (!prevId) return { sync: after && after.sync ? null : undefined };
@@ -160,4 +171,63 @@ export function normalizeProjects(projectsData, clientsData) {
       missions,
     };
   }).sort((a, b) => (a.clientName + a.name).localeCompare(b.clientName + b.name, 'fr'));
+}
+
+// =============================================================
+// Synchronisation manuelle (par lot)
+// =============================================================
+
+/**
+ * État d'une prestation vu depuis Kopek, sans appel réseau : null (pas Nessy),
+ * ou { state: 'ok' | 'pending' | 'skipped' | 'error', message?, changed? }.
+ * « pending » = jamais envoyée, ou modifiée depuis le dernier envoi.
+ */
+export function localSyncState(entry, entryId) {
+  if (!isNessyEntry(entry)) return null;
+  const built = toPayload(entry, entryId);
+  if (built.skip) return { state: 'skipped', message: built.skip };
+  const hash = fingerprint({ ...built.payload, retry: entry.syncRequest || 0 });
+  if (entry.sync?.hash === hash) {
+    return entry.sync.state === 'ok' ? { state: 'ok' } : { state: 'error', message: entry.sync.message || '', retryable: !!entry.sync.retryable };
+  }
+  return { state: 'pending', changed: !!entry.sync?.pilotageId };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Passe en revue toutes les prestations d'un utilisateur et renvoie les
+ * écritures Firestore à faire. N'écrit rien elle-même.
+ * - prestation marquée `deleted` : retirée de Pilotage, puis effacée de Kopek ;
+ * - prestation Nessy nouvelle ou modifiée : envoyée ;
+ * - prestation qui n'est plus Nessy mais avait été envoyée : retirée.
+ */
+export async function syncAll({ entries, ctx, ownerUid, now = new Date(), pause = 0 }) {
+  const ops = [];
+  const stats = { sent: 0, deleted: 0, skipped: 0, errors: 0, unchanged: 0, messages: [] };
+  for (const e of entries) {
+    if (e.userId !== ownerUid) continue;
+    if (e.deleted) {
+      const r = await syncEntry({ before: e, after: e, entryId: e.id, ctx, now });
+      if (r.remove) {
+        if (e.sync?.pilotageId) stats.deleted++;
+        ops.push({ id: e.id, op: 'delete' });
+      } else {
+        stats.errors++; stats.messages.push(`${e.description || e.id} : ${(r.sync || e.sync)?.message || ''}`);
+        if (r.sync) ops.push({ id: e.id, op: 'update', data: { sync: r.sync } });
+      }
+      if (pause && e.sync?.pilotageId) await sleep(pause);
+      continue;
+    }
+    if (!isNessyEntry(e) && !e.sync) continue;
+    const r = await syncEntry({ before: null, after: e, entryId: e.id, ctx, now });
+    if (r.sync === undefined) { stats.unchanged++; continue; }
+    ops.push({ id: e.id, op: 'update', data: { sync: r.sync } });
+    if (r.sync === null) stats.deleted++;
+    else if (r.sync.state === 'ok') stats.sent++;
+    else if (r.sync.state === 'skipped') stats.skipped++;
+    else { stats.errors++; stats.messages.push(`${e.description || e.id} : ${r.sync.message}`); }
+    if (pause) await sleep(pause);
+  }
+  return { ops, stats };
 }

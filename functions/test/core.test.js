@@ -108,3 +108,49 @@ test('référentiel : formes tolérées', () => {
   const q = normalizeProjects({ projects: [{ id: 1, name: 'A' }], missions: [{ id: 2, project_id: 1, name: 'M' }] }, { clients: [] });
   assert.equal(q[0].missions[0].id, 2);
 });
+
+import { syncAll, localSyncState } from '../pilotage-core.js';
+
+test('état local : à envoyer, puis ok, puis modifiée', async () => {
+  const f = fakePilotage();
+  const e = { id: 'a1', ...entry() };
+  assert.equal(localSyncState(e, 'a1').state, 'pending');
+  const r = await syncEntry({ before: null, after: e, entryId: 'a1', ctx: f.ctx });
+  assert.equal(localSyncState({ ...e, sync: r.sync }, 'a1').state, 'ok');
+  const edited = localSyncState({ ...e, sync: r.sync, billedMinutes: 120 }, 'a1');
+  assert.equal(edited.state, 'pending'); assert.equal(edited.changed, true);
+  assert.equal(localSyncState({ ...e, clientId: 'autre' }, 'a1'), null);
+  assert.equal(localSyncState({ ...e, pilotage: null }, 'a1').state, 'skipped');
+});
+
+test('lot : envoie, retire les supprimées, ignore les autres comptes et clients', async () => {
+  const f = fakePilotage((c) => (c.method === 'DELETE' ? { status: 200, body: {} } : { status: 201, body: { data: { id: 600 } } }));
+  const entries = [
+    { id: 'n1', ...entry() },                                                    // nouvelle → POST
+    { id: 'n2', ...entry({ deleted: true, sync: { state: 'ok', pilotageId: 42 } }) }, // supprimée → DELETE + effacée
+    { id: 'n3', ...entry({ deleted: true }) },                                   // supprimée jamais envoyée → effacée sans appel
+    { id: 'x1', ...entry({ clientId: 'atelier' }) },                             // autre client → rien
+    { id: 'z1', ...entry({ userId: 'intrus', clientId: 'nessy-intrus' }) },      // autre compte → rien
+  ];
+  const { ops, stats } = await syncAll({ entries, ctx: f.ctx, ownerUid: 'u1' });
+  assert.deepEqual(f.calls.map((c) => `${c.method} ${c.path}`), ['POST /time-entries', 'DELETE /time-entries/42']);
+  assert.deepEqual(ops.map((o) => `${o.op}:${o.id}`), ['update:n1', 'delete:n2', 'delete:n3']);
+  assert.equal(stats.sent, 1); assert.equal(stats.deleted, 1);
+  // Deuxième passage avec les statuts écrits : plus rien à faire.
+  const again = await syncAll({ entries: [{ id: 'n1', ...entry({ sync: ops[0].data.sync }) }], ctx: f.ctx, ownerUid: 'u1' });
+  assert.equal(again.ops.length, 0); assert.equal(f.calls.length, 2);
+});
+
+test('lot : suppression refusée → reste marquée, avec le motif', async () => {
+  const f = fakePilotage(() => ({ status: 403, body: { error: { code: 'forbidden', message: 'Mois clôturé.' } } }));
+  const { ops, stats } = await syncAll({ entries: [{ id: 'n2', ...entry({ deleted: true, sync: { state: 'ok', pilotageId: 42 } }) }], ctx: f.ctx, ownerUid: 'u1' });
+  assert.equal(ops[0].op, 'update'); assert.match(ops[0].data.sync.message, /Mois clôturé/); assert.equal(ops[0].data.sync.pilotageId, 42);
+  assert.equal(stats.errors, 1);
+});
+
+test('relais automatique : une prestation marquée supprimée est retirée, pas renvoyée', async () => {
+  const f = fakePilotage(() => ({ status: 200, body: {} }));
+  const e = entry({ deleted: true, sync: { state: 'ok', pilotageId: 42, hash: 'h' } });
+  const r = await syncEntry({ before: { ...e, deleted: false }, after: e, entryId: 'abc', ctx: f.ctx });
+  assert.deepEqual(f.calls.map((c) => c.method), ['DELETE']); assert.equal(r.remove, true);
+});

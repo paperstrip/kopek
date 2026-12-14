@@ -348,3 +348,26 @@ export function nessyAccountLines(split, account, monthLabel, { detail = false }
   }
   return { lines, total: a.total, entries: base.entries, account: a };
 }
+
+// =============================================================
+// Contrôles de saisie belges
+// =============================================================
+/** IBAN valide (clé modulo 97, toutes nationalités). Renvoie la forme groupée par 4, ou null. */
+export function normalizeIban(v) {
+  const t = String(v || '').replace(/\s+/g, '').toUpperCase();
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{8,30}$/.test(t)) return null;
+  if (t.startsWith('BE') && t.length !== 16) return null;
+  const digits = (t.slice(4) + t.slice(0, 4)).replace(/[A-Z]/g, (c) => String(c.charCodeAt(0) - 55));
+  let r = 0;
+  for (const d of digits) r = (r * 10 + Number(d)) % 97;
+  return r === 1 ? t.replace(/(.{4})/g, '$1 ').trim() : null;
+}
+
+/** Numéro d'entreprise belge (BCE) valide : 10 chiffres, clé 97. Renvoie « BE0123.456.789 », ou null. */
+export function normalizeBce(v) {
+  const t = String(v || '').replace(/^BE/i, '').replace(/\D/g, '');
+  const n = t.length === 9 ? '0' + t : t;
+  if (!/^[01]\d{9}$/.test(n)) return null;
+  if (97 - (Number(n.slice(0, 8)) % 97) !== Number(n.slice(8))) return null;
+  return `BE${n.slice(0, 4)}.${n.slice(4, 7)}.${n.slice(7)}`;
+}

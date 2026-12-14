@@ -9,7 +9,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-14-01';
+  window.KOPEK_VERSION = '2026-12-14-02';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -29,7 +29,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-14-01">
+<link rel="stylesheet" href="./styles.css?v=2026-12-14-02">
 </head>
 <body class="min-h-screen bg-zinc-50 text-zinc-900 font-sans antialiased">
 
@@ -193,6 +193,9 @@
             <div class="stat"><dt>Au-delà</dt><dd id="nessy-surplus"></dd></div>
             <div class="stat"><dt>Forfaits</dt><dd id="nessy-flat"></dd></div>
           </dl>
+          <a id="nessy-sync" class="hidden mt-3 flex items-center justify-between gap-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800 hover:bg-blue-100" href="https://github.com/paperstrip/kopek/actions/workflows/pilotage-sync.yml" target="_blank" rel="noopener">
+            <span id="nessy-sync-text"></span><span class="font-medium whitespace-nowrap">Synchroniser →</span>
+          </a>
           <div id="nessy-accounts" class="hidden mt-3 rounded-lg border border-zinc-200 divide-y divide-zinc-100 text-sm"></div>
           <details class="mt-3 text-xs text-zinc-500">
             <summary class="cursor-pointer select-none hover:text-zinc-800">Règles du contrat</summary>
@@ -231,12 +234,9 @@
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 class="font-semibold">Pilotage (Nessy)</h2>
-          <p class="text-sm text-zinc-500">Les prestations Nessy sont envoyées automatiquement à l'outil de suivi de Nessy.</p>
+          <p class="text-sm text-zinc-500">Les prestations Nessy partent vers l'outil de suivi de Nessy quand vous lancez la synchronisation (GitHub → « Run workflow »). Rien n'est envoyé automatiquement.</p>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <button id="btn-pilotage-resend" class="btn btn-ghost">Renvoyer le mois</button>
-          <button id="btn-pilotage-refresh" class="btn btn-secondary">Actualiser les projets</button>
-        </div>
+        <a id="btn-pilotage-sync" class="btn btn-primary" href="https://github.com/paperstrip/kopek/actions/workflows/pilotage-sync.yml" target="_blank" rel="noopener">Synchroniser…</a>
       </div>
       <div id="pilotage-status" class="mt-4 text-sm"></div>
       <div id="pilotage-log" class="mt-4"></div>
@@ -428,6 +428,8 @@
       <div><label for="s-vat" class="field-label">N° d'entreprise / TVA</label><input id="s-vat" type="text" autocomplete="off" class="field" placeholder="BE0123.456.789" /></div>
       <div><label for="s-address" class="field-label">Adresse</label><textarea id="s-address" rows="2" autocomplete="street-address" class="field h-auto py-2"></textarea></div>
       <div><label for="s-email" class="field-label">E-mail</label><input id="s-email" type="email" autocomplete="email" class="field" /></div>
+      <div><label for="s-iban" class="field-label">IBAN <span class="font-normal text-zinc-500">(compte professionnel)</span></label><input id="s-iban" type="text" autocomplete="off" class="field uppercase" placeholder="BE00 0000 0000 0000" /></div>
+      <div id="s-error" class="hidden notice notice-danger"></div>
     </div>
     <div class="modal-foot">
       <button type="button" class="btn btn-secondary" data-close>Annuler</button>
@@ -441,7 +443,7 @@
 
 <div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-14-01"></script>
-<script type="module" src="./app.js?v=2026-12-14-01"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-14-02"></script>
+<script type="module" src="./app.js?v=2026-12-14-02"></script>
 </body>
 </html>

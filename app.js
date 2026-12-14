@@ -4,8 +4,6 @@ import {
   signInWithEmailAndPassword,
   signOut,
   onAuthStateChanged,
-  functions,
-  httpsCallable,
   collection,
   doc,
   updateDoc,
@@ -16,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-14-01';
+} from './firebase-config.js?v=2026-12-14-02';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,7 +28,11 @@ import {
   invoiceLines,
   nessySplit,
   nessyAccountLines,
-} from './billing.js?v=2026-12-14-01';
+  normalizeIban,
+  normalizeBce,
+} from './billing.js?v=2026-12-14-02';
+// Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
+import { localSyncState } from './functions/pilotage-core.js?v=2026-12-14-02';
 
 // =============================================================
 // Données
@@ -59,7 +61,7 @@ const STATE = {
   filter: '',
   settings: null,
   pilotage: null,       // référentiel Pilotage { projects, me, refreshedAt }
-  pilotageLog: [],
+  pendingDeletes: [],   // prestations Nessy supprimées, à retirer de Pilotage au prochain envoi
   invoices: new Map(),
   search: '',
 };
@@ -261,7 +263,7 @@ function teardown() {
   unsubs = [];
   clearTimeout(watchdog);
   STATE.clients = []; STATE.entries = []; STATE.clientsLoaded = false;
-  STATE.settings = null; STATE.invoices = new Map(); STATE.pilotage = null; STATE.pilotageLog = [];
+  STATE.settings = null; STATE.invoices = new Map(); STATE.pilotage = null; STATE.pendingDeletes = [];
 }
 
 function subscribe() {
@@ -290,7 +292,8 @@ function subscribe() {
     const list = [];
     snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
     list.sort((a, b) => ms(a.date) - ms(b.date));
-    STATE.entries = list;
+    STATE.pendingDeletes = list.filter((e) => e.deleted);
+    STATE.entries = list.filter((e) => !e.deleted);
     render();
   }, (err) => { reported = true; showError('Lecture des prestations impossible', err); }));
 
@@ -306,26 +309,13 @@ function subscribe() {
     if (!$('#invoice-modal').classList.contains('hidden')) renderInvoice();
   }, (err) => showError('Lecture des factures impossible', err)));
 
-  let pilotageChecked = false;
   unsubs.push(onSnapshot(query(collection(db, 'kopek_pilotage'), where('userId', '==', uid)), (snap) => {
     STATE.pilotage = null;
     snap.forEach((d) => { STATE.pilotage = { projects: [], ...d.data() }; });
-    // Référentiel vieux de plus de 12 h : on le rafraîchit discrètement.
-    if (!pilotageChecked && !snap.metadata?.fromCache) {
-      pilotageChecked = true;
-      const age = Date.now() - ms(STATE.pilotage?.refreshedAt);
-      if (STATE.pilotage && age > 12 * 3600e3) refreshPilotage({ silent: true });
-    }
     render();
     populateQuick(true);
   }, (err) => showError('Lecture de Pilotage impossible', err)));
 
-  unsubs.push(onSnapshot(query(collection(db, 'kopek_pilotage_log'), where('userId', '==', uid)), (snap) => {
-    const list = [];
-    snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
-    STATE.pilotageLog = list;
-    renderPilotagePanel();
-  }, () => {}));
 }
 
 function sortClients(list) {
@@ -387,17 +377,27 @@ function saveEntry(id, data) {
   STATE.entries.sort((a, b) => ms(a.date) - ms(b.date));
   render();
 }
+const sentToPilotage = (e) => !!(e && e.sync && e.sync.pilotageId);
+
 function restoreEntry(e) {
-  // La ligne a été retirée de Pilotage à la suppression : sans `sync`, le relais la renverra.
-  const { id, sync, syncRequest, ...data } = e;
-  const payload = { ...data, userId: STATE.user.uid, date: Timestamp.fromDate(toDate(e.date) || new Date()) };
-  background(setDoc(doc(db, COL_ENTRIES, id), payload), 'Restauration de la prestation impossible');
-  upsertLocal(STATE.entries, { id, ...data });
+  const { id, ...data } = e;
+  if (sentToPilotage(e)) {
+    background(updateDoc(doc(db, COL_ENTRIES, id), { deleted: false }), 'Restauration de la prestation impossible');
+  } else {
+    const payload = { ...data, userId: STATE.user.uid, date: Timestamp.fromDate(toDate(e.date) || new Date()) };
+    background(setDoc(doc(db, COL_ENTRIES, id), payload), 'Restauration de la prestation impossible');
+  }
+  upsertLocal(STATE.entries, { id, ...data, deleted: false });
   STATE.entries.sort((a, b) => ms(a.date) - ms(b.date));
   render();
 }
 function removeEntry(id) {
-  background(deleteDoc(doc(db, COL_ENTRIES, id)), 'Suppression de la prestation impossible');
+  const e = STATE.entries.find((x) => x.id === id);
+  if (sentToPilotage(e)) {
+    background(updateDoc(doc(db, COL_ENTRIES, id), { deleted: true }), 'Suppression de la prestation impossible');
+  } else {
+    background(deleteDoc(doc(db, COL_ENTRIES, id)), 'Suppression de la prestation impossible');
+  }
   STATE.entries = STATE.entries.filter((e) => e.id !== id);
   render();
 }
@@ -514,6 +514,11 @@ function renderNessy(summary) {
   }
   nf.textContent = ftxt.trim();
   nf.className = ftxt ? `text-sm mt-1 ${fn && !fn.reachDate ? 'text-amber-700' : 'text-zinc-700'}` : 'hidden';
+
+  const pc = STATE.pilotage ? pilotageCounts() : null;
+  const pend = pc ? pc.pending + pc.deletes : 0;
+  $('#nessy-sync').classList.toggle('hidden', !pend);
+  if (pend) $('#nessy-sync-text').textContent = `${pend} modification${pend > 1 ? 's' : ''} à envoyer à Pilotage`;
 
   const split = currentNessySplit();
   const accBox = $('#nessy-accounts');
@@ -678,7 +683,10 @@ function renderEntries(summary, entries) {
     row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target === row) openEntry(e); });
     $('[data-dup]', row).addEventListener('click', () => duplicateToday(e));
     $('[data-del]', row).addEventListener('click', () => deleteWithUndo(e));
-    $('[data-retry]', row)?.addEventListener('click', () => (e.sync?.retryable === false && /projet|type d'heure/i.test(e.sync?.message || '') ? openEntry(e) : retrySync(e)));
+    $('[data-retry]', row)?.addEventListener('click', () => {
+      if (!confirm(`Pilotage a refusé cette prestation :\n\n${e.sync?.message || ''}\n\nLa renvoyer au prochain « Synchroniser » ?`)) return;
+      retrySync(e);
+    });
   });
 }
 
@@ -694,7 +702,7 @@ function duplicateToday(e) {
 
 function deleteWithUndo(e) {
   removeEntry(e.id);
-  toast('Prestation supprimée', { label: 'Annuler', run: () => { restoreEntry(e); toast('Prestation restaurée'); } });
+  toast(sentToPilotage(e) ? 'Prestation supprimée · retirée de Pilotage au prochain envoi' : 'Prestation supprimée', { label: 'Annuler', run: () => { restoreEntry(e); toast('Prestation restaurée'); } });
 }
 
 function renderClients() {
@@ -823,45 +831,30 @@ const defaultHourType = (value) => {
   return f?.project.isSocle ? 'socle' : (store(LAST_HOURTYPE) || 'execution');
 };
 
-/** Pastille de synchronisation d'une prestation Nessy. */
+/** Pastille de synchronisation d'une prestation Nessy (calculée sans réseau). */
+const PILOTAGE_WORKFLOW_URL = 'https://github.com/paperstrip/kopek/actions/workflows/pilotage-sync.yml';
+const syncStateOf = (e) => (STATE.pilotage ? localSyncState({ userId: STATE.user?.uid, ...e }, e.id) : null);
+
 function syncBadge(e) {
-  if (!isNessy(getClient(e.clientId)) || !STATE.pilotage) return '';
-  const s = e.sync;
-  if (!s) return '<span class="sync sync-wait" title="En cours d\'envoi à Pilotage">Pilotage…</span>';
-  if (s.state === 'ok') return '<span class="sync sync-ok" title="Synchronisée avec Pilotage">Pilotage ✓</span>';
-  if (s.state === 'skipped') return `<span class="sync sync-skip" title="${esc(s.message)}">Non envoyée</span>`;
-  return `<button class="sync sync-err" data-retry title="${esc(s.message)} — toucher pour réessayer">Pilotage : erreur</button>`;
+  const st = syncStateOf(e);
+  if (!st) return '';
+  if (st.state === 'ok') return '<span class="sync sync-ok" title="Synchronisée avec Pilotage">Pilotage ✓</span>';
+  if (st.state === 'pending') return `<span class="sync sync-wait" title="Partira au prochain « Synchroniser »">${st.changed ? 'Modifiée · à renvoyer' : 'À envoyer'}</span>`;
+  if (st.state === 'skipped') return `<span class="sync sync-skip" title="${esc(st.message)}">Non envoyée</span>`;
+  return `<button class="sync sync-err" data-retry title="${esc(st.message)} — toucher pour la renvoyer au prochain envoi">Pilotage : erreur</button>`;
 }
 
 function retrySync(e) {
-  background(updateDoc(doc(db, COL_ENTRIES, e.id), { syncRequest: Date.now() }), 'Nouvel essai impossible');
-  toast(`Nouvel envoi à Pilotage… (${e.sync?.message || ''})`.replace(' ()', ''));
+  background(updateDoc(doc(db, COL_ENTRIES, e.id), { syncRequest: Date.now() }), 'Impossible de marquer la prestation');
+  toast('Marquée à renvoyer au prochain « Synchroniser »');
 }
 
-let refreshing = false;
-async function refreshPilotage({ silent = false } = {}) {
-  if (refreshing) return;
-  refreshing = true;
-  const btn = $('#btn-pilotage-refresh');
-  if (btn) { btn.disabled = true; btn.textContent = 'Actualisation…'; }
-  try {
-    const r = await httpsCallable(functions, 'pilotageRefresh')();
-    if (!silent) toast(`${r.data.projects} projet${r.data.projects > 1 ? 's' : ''} Pilotage chargé${r.data.projects > 1 ? 's' : ''}`);
-  } catch (ex) {
-    if (!silent) {
-      const code = String(ex.code || '').replace('functions/', '');
-      const msg = {
-        'not-found': 'Le relais Pilotage n\'est pas encore installé (voir README, section Pilotage).',
-        internal: 'Le relais Pilotage n\'est pas encore installé ou a échoué (voir README).',
-        'permission-denied': 'Ce compte n\'est pas autorisé : vérifiez PILOTAGE_OWNER_UID au déploiement du relais.',
-        unauthenticated: ex.message || 'Clé Pilotage refusée : vérifiez le secret PILOTAGE_KEY.',
-      }[code] || ex.message || String(ex);
-      showError('Pilotage', { code: 'pilotage', message: msg });
-    }
-  } finally {
-    refreshing = false;
-    if (btn) { btn.disabled = false; btn.textContent = 'Actualiser les projets'; }
-  }
+/** Résumé pour le mois affiché : combien de prestations Nessy attendent un envoi. */
+function pilotageCounts() {
+  const nessy = monthEntries().filter((e) => isNessy(getClient(e.clientId)));
+  const by = { ok: 0, pending: 0, skipped: 0, error: 0 };
+  for (const e of nessy) { const st = syncStateOf(e); if (st) by[st.state]++; }
+  return { total: nessy.length, ...by, deletes: STATE.pendingDeletes.length };
 }
 
 function renderPilotagePanel() {
@@ -870,29 +863,31 @@ function renderPilotagePanel() {
   const p = STATE.pilotage;
   const box = $('#pilotage-status');
   if (!p) {
-    box.innerHTML = '<div class="notice bg-zinc-50 text-zinc-700 border border-zinc-200">Pas encore connecté. Une fois le relais installé (README, section « Pilotage »), touchez « Actualiser les projets ».</div>';
+    box.innerHTML = '<div class="notice bg-zinc-50 text-zinc-700 border border-zinc-200">Pas encore connecté. Suivez les étapes « Pilotage » du README (tout se fait depuis le téléphone), puis lancez une première synchronisation.</div>';
   } else {
-    const when = toDate(p.refreshedAt)?.toLocaleString('fr-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) || '';
+    const fmt = (v) => toDate(v)?.toLocaleString('fr-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) || '—';
     const who = p.me?.name || p.me?.user?.name || p.me?.email || '';
-    const monthNessy = monthEntries().filter((e) => isNessy(getClient(e.clientId)));
-    const count = (st) => monthNessy.filter((e) => (e.sync?.state || 'wait') === st).length;
+    const c = pilotageCounts();
+    const last = p.lastSync;
     box.innerHTML = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
       <div class="stat"><dt>Connecté</dt><dd class="truncate">${esc(who || 'Oui')}</dd></div>
       <div class="stat"><dt>Projets</dt><dd>${p.projects.length}</dd></div>
-      <div class="stat"><dt>Ce mois · envoyées</dt><dd>${count('ok')} / ${monthNessy.length}</dd></div>
-      <div class="stat"><dt>Erreurs</dt><dd class="${count('error') ? 'text-red-700' : ''}">${count('error')}</dd></div>
-    </div><p class="text-xs text-zinc-500 mt-2">Projets actualisés le ${esc(when)}.</p>`;
+      <div class="stat"><dt>Ce mois · envoyées</dt><dd>${c.ok} / ${c.total}</dd></div>
+      <div class="stat"><dt>À envoyer</dt><dd class="${c.pending + c.deletes ? 'text-blue-700' : ''}">${c.pending + c.deletes}</dd></div>
+    </div>
+    <p class="text-xs text-zinc-500 mt-2">Dernière synchronisation : ${esc(fmt(last?.at))}${last ? ` · ${last.sent || 0} envoyée(s), ${last.deleted || 0} retirée(s), ${last.errors || 0} erreur(s)` : ''} · projets lus le ${esc(fmt(p.refreshedAt))}.</p>
+    ${c.error ? `<p class="text-xs text-red-700 mt-1">${c.error} prestation(s) refusée(s) par Pilotage ce mois : touchez leur pastille rouge pour voir le motif et les renvoyer.</p>` : ''}
+    ${c.skipped ? `<p class="text-xs text-amber-800 mt-1">${c.skipped} prestation(s) Nessy sans projet ou au forfait : non envoyée(s).</p>` : ''}`;
   }
-  const log = STATE.pilotageLog;
-  $('#pilotage-log').innerHTML = log.length ? `<div class="notice notice-danger">
+  const refused = STATE.pendingDeletes.filter((e) => e.sync?.state === 'error');
+  $('#pilotage-log').innerHTML = refused.length ? `<div class="notice notice-danger">
       <div class="font-medium mb-1">Suppressions refusées par Pilotage</div>
-      <ul class="list-disc pl-5 space-y-0.5">${log.map((l) => `<li>${esc(l.date || '')} · ${esc(l.description || '')} — ${esc(l.message)}</li>`).join('')}</ul>
-      <p class="mt-1 text-xs">Ces lignes existent encore dans Pilotage : à supprimer là-bas ou à signaler à Nessy.</p>
-      <button id="pilotage-log-clear" class="btn btn-ghost h-7 px-2 text-xs mt-1">J'ai traité, effacer</button></div>` : '';
-  $('#pilotage-log-clear')?.addEventListener('click', () => {
-    for (const l of STATE.pilotageLog) background(deleteDoc(doc(db, 'kopek_pilotage_log', l.id)), 'Effacement impossible');
-    STATE.pilotageLog = [];
-    renderPilotagePanel();
+      <ul class="list-disc pl-5 space-y-0.5">${refused.map((e) => `<li>${esc(inputDate(e.date))} · ${esc(e.description || '')} — ${esc(e.sync.message)}</li>`).join('')}</ul>
+      <p class="mt-1 text-xs">Ces lignes existent encore dans Pilotage. Annulez la suppression dans Kopek, ou demandez à Nessy de les retirer.</p>
+      <button id="pilotage-undelete" class="btn btn-ghost h-7 px-2 text-xs mt-1">Annuler ces suppressions</button></div>` : '';
+  $('#pilotage-undelete')?.addEventListener('click', () => {
+    for (const e of refused) background(updateDoc(doc(db, COL_ENTRIES, e.id), { deleted: false, sync: { ...e.sync, state: 'ok', message: '' } }), 'Restauration impossible');
+    toast('Suppressions annulées');
   });
 }
 
@@ -1354,6 +1349,7 @@ function printStatement() {
         ${me.address ? `<div>${lines(me.address)}</div>` : ''}
         ${me.vat ? `<div>${esc(me.vat)}</div>` : ''}
         ${me.email ? `<div>${esc(me.email)}</div>` : ''}
+        ${me.iban ? `<div>IBAN ${esc(me.iban)}</div>` : ''}
       </div>
       <div style="text-align:right">
         <div style="font-size:9pt;color:#71717a">Client</div>
@@ -1403,14 +1399,25 @@ function openSettings({ thenPrint = false } = {}) {
   $('#s-vat').value = s.vat || '';
   $('#s-address').value = s.address || '';
   $('#s-email').value = s.email || '';
+  $('#s-iban').value = s.iban || '';
+  $('#s-error').classList.add('hidden');
   openModal('#settings-modal', '#s-name', { stack: thenPrint });
 }
 function submitSettings(e) {
   e.preventDefault();
+  const err = $('#s-error');
+  const fail = (m, f) => { err.textContent = m; err.classList.remove('hidden'); $(f).focus(); };
+  // Une faute de frappe dans un IBAN ou un numéro d'entreprise ne se voit pas : on vérifie la clé de contrôle.
+  const vatRaw = $('#s-vat').value.trim();
+  const vat = vatRaw ? (/^BE/i.test(vatRaw) || /^\d/.test(vatRaw) ? normalizeBce(vatRaw) : vatRaw) : '';
+  if (vat === null) return fail('Numéro d\'entreprise invalide (la clé de contrôle ne correspond pas). Format : BE0123.456.789.', '#s-vat');
+  const ibanRaw = $('#s-iban').value.trim();
+  const iban = ibanRaw ? normalizeIban(ibanRaw) : '';
+  if (iban === null) return fail('IBAN invalide (la clé de contrôle ne correspond pas).', '#s-iban');
   const data = {
     userId: STATE.user.uid,
-    name: $('#s-name').value.trim(), company: $('#s-company').value.trim(), vat: $('#s-vat').value.trim(),
-    address: $('#s-address').value.trim(), email: $('#s-email').value.trim(),
+    name: $('#s-name').value.trim(), company: $('#s-company').value.trim(), vat,
+    address: $('#s-address').value.trim(), email: $('#s-email').value.trim(), iban,
   };
   background(setDoc(doc(db, COL_SETTINGS, STATE.user.uid), data), 'Enregistrement des coordonnées impossible');
   STATE.settings = data;
@@ -1615,14 +1622,6 @@ function bindUi() {
     refreshForm();
   });
   $('#f-hourtype').addEventListener('change', refreshForm);
-  $('#btn-pilotage-refresh').addEventListener('click', () => refreshPilotage());
-  $('#btn-pilotage-resend').addEventListener('click', () => {
-    // Prestations du mois affiché pas encore acceptées par Pilotage (avec un projet) : nouvel envoi.
-    const todo = monthEntries().filter((e) => isNessy(getClient(e.clientId)) && e.pilotage && e.sync?.state !== 'ok');
-    const missing = monthEntries().filter((e) => isNessy(getClient(e.clientId)) && !isFlat(e) && !e.pilotage).length;
-    for (const e of todo) background(updateDoc(doc(db, COL_ENTRIES, e.id), { syncRequest: Date.now() }), 'Renvoi impossible');
-    toast(`${todo.length} prestation${todo.length > 1 ? 's' : ''} renvoyée${todo.length > 1 ? 's' : ''}${missing ? ` · ${missing} sans projet à compléter` : ''}`);
-  });
   $('#pilotage-uid-copy').addEventListener('click', (e) => copyText(STATE.user?.uid || '', e.currentTarget));
   $('#f-price').addEventListener('input', () => { FORM.priceTouched = true; refreshForm(); });
   $$('#f-duration-chips .chip').forEach((b) => b.addEventListener('click', () => {

@@ -33,16 +33,15 @@ GitHub Pages. Aucune étape de build n'est nécessaire pour la faire tourner.
 | `index.html` | Structure de la page |
 | `app.js` | Interface, lecture/écriture Firestore |
 | `billing.js` | Règles de facturation (module pur, testable dans node) |
-| `firebase-config.js` | Initialisation Firebase (Auth, Firestore, Functions) |
-| `functions/` | Relais Kopek → Pilotage (Firebase Functions) — voir « Pilotage » |
+| `firebase-config.js` | Initialisation Firebase (Auth, Firestore) |
+| `functions/` | Synchronisation Kopek → Pilotage — voir « Pilotage » |
 | `styles.css` | **Généré** depuis `tailwind-input.css` |
 
 ## Données Firestore
 
 Collections `kopek_clients`, `kopek_entries`, `kopek_settings` (vos
-coordonnées), `kopek_invoices` (statut « facturé »), `kopek_pilotage`
-(référentiel Pilotage) et `kopek_pilotage_log` (suppressions refusées),
-filtrées par `userId`. Les
+coordonnées), `kopek_invoices` (statut « facturé ») et `kopek_pilotage`
+(référentiel et dernière synchronisation Pilotage), filtrées par `userId`. Les
 anciennes collections (`clients`, `time_logs`, `game_state`) ne sont plus lues ;
 elles peuvent être supprimées depuis la console Firebase.
 
@@ -65,58 +64,77 @@ grep -rl "$OLD" index.html app.js version.json | xargs sed -i "s/$OLD/$NEW/g"
 
 ## Pilotage (Nessy)
 
-Les prestations Nessy sont envoyées automatiquement à Pilotage, l'outil de
-suivi de Nessy (projets, missions, budget, deux sociétés de facturation).
-Les autres clients ne sont jamais envoyés.
+Les prestations Nessy peuvent être envoyées à Pilotage, l'outil de suivi de
+Nessy (projets, missions, budget, deux sociétés de facturation). Les autres
+clients ne sont jamais envoyés.
 
 ### Fonctionnement
 
 - Pour Nessy, chaque prestation porte un **projet** (ou une mission) Pilotage
   et un **type d'heure** (socle, exécution, analyse). Le projet détermine le
   **compte de facturation** (Clevermint ou Wecocoon).
-- Le navigateur ne parle jamais à Pilotage (l'API refuse les navigateurs et la
-  clé doit rester secrète). Un relais Firebase Functions (`functions/`) :
-  - `syncEntryToPilotage` : à chaque création / modification / suppression
-    d'une prestation Nessy dans Firestore, envoie la ligne (temps **facturé**,
-    `source: "kopek"`, `external_id` = identifiant Kopek, donc sans doublon) et
-    réécrit son statut (`sync`) : envoyée, non envoyée (raison), erreur.
-  - `pilotageRefresh` : relit projets, missions et clients pour les menus.
+- **L'envoi est manuel.** Rien ne part tant que vous ne lancez pas la tâche
+  GitHub « Synchroniser Pilotage » (bouton « Synchroniser… » dans Kopek, puis
+  « Run workflow »). Elle tourne sur les serveurs de GitHub, avec la clé
+  gardée dans les secrets du dépôt :
+  1. relit les projets, missions et clients de Pilotage (menus de Kopek) ;
+  2. envoie les prestations Nessy nouvelles ou modifiées (temps **facturé**,
+     `source: "kopek"`, `external_id` = identifiant Kopek : jamais de doublon) ;
+  3. retire de Pilotage les prestations supprimées dans Kopek ;
+  4. écrit le résultat sur chaque prestation.
+- Chaque prestation Nessy affiche son état : « À envoyer », « Modifiée · à
+  renvoyer », « Pilotage ✓ », « Non envoyée » (sans projet, forfait) ou
+  « Pilotage : erreur » (motif au survol ; toucher pour la renvoyer).
+- Supprimer une prestation déjà envoyée la cache tout de suite ; elle est
+  retirée de Pilotage puis effacée au prochain envoi (« Annuler » reste possible
+  d'ici là).
 - Règle des 3 500 € inchangée sur le total du mois, puis répartie par compte :
   heures × tarif de chaque compte, complément au minimum au prorata des heures.
   « Facturer » propose une facture par compte.
 
-### Installation (une fois, depuis votre ordinateur)
+### Installation depuis le téléphone (une fois)
 
-1. **Forfait Blaze** : console Firebase → projet kopek-4ffe6 → Utilisation et
-   facturation → passer au forfait Blaze. À ce volume c'est en pratique
-   gratuit ; ajoutez une alerte de budget (par ex. 5 €).
-2. **Outils** : Node.js 20 ou plus, puis
-   `npm install -g firebase-tools` et `firebase login`.
-3. **Clé Pilotage** : dans Pilotage → Clés d'API → créer une clé « Kopek »
-   avec les droits `read` et `time`. Elle n'est affichée qu'une fois.
-4. Dans le dossier du dépôt :
-   ```bash
-   cd functions && npm install && cd ..
-   firebase functions:secrets:set PILOTAGE_KEY      # coller la clé pp_…
-   firebase deploy --only functions
-   ```
-   Le déploiement demande `PILOTAGE_OWNER_UID` : collez l'identifiant affiché
-   dans Kopek → Clients → Pilotage → « Identifiant de votre compte ». Seul ce
-   compte est synchronisé avec la clé.
-5. Dans Kopek → Clients → Pilotage : **Actualiser les projets**, puis
-   **Renvoyer le mois** pour les prestations déjà encodées (celles sans projet
-   sont à compléter d'abord).
+Pas d'ordinateur ni de forfait payant nécessaires.
 
-Région : le relais et `firebase-config.js` utilisent `europe-west1`. Si le
-déploiement signale que la base Firestore est dans une autre région, remplacez
-`europe-west1` par cette région dans `functions/index.js` et
-`firebase-config.js`.
+1. **Clé Pilotage** : Pilotage → Clés d'API → créer une clé « Kopek » avec les
+   droits `read` et `time`. Elle n'est affichée qu'une fois : copiez-la.
+2. **Clé Firebase** : console Firebase → projet kopek-4ffe6 → ⚙ Paramètres du
+   projet → Comptes de service → « Générer une nouvelle clé privée ». Un
+   fichier `.json` est téléchargé : ouvrez-le (app Fichiers) et copiez **tout**
+   son contenu, accolades comprises.
+3. **Identifiant Kopek** : Kopek → Clients → Pilotage → « Identifiant de votre
+   compte » → Copier.
+4. **Secrets GitHub** : github.com → dépôt `paperstrip/kopek` → Settings →
+   Secrets and variables → Actions → onglet **Secrets** (pas « Variables ») →
+   « New repository secret », trois fois :
+   - `PILOTAGE_KEY` : la clé Pilotage (`pp_…`) ;
+   - `FIREBASE_SERVICE_ACCOUNT` : le contenu du fichier `.json` ;
+   - `PILOTAGE_OWNER_UID` : l'identifiant Kopek.
+   Supprimez ensuite le fichier `.json` du téléphone : il donne un accès complet
+   à la base.
+5. **Première synchronisation** : Kopek → Clients → Pilotage → « Synchroniser… »
+   (ou github.com → Actions → « Synchroniser Pilotage ») → « Run workflow ».
+   Choisissez « Projets seulement » la première fois pour charger les projets,
+   complétez le projet des prestations Nessy déjà encodées, puis relancez avec
+   « Projets et prestations ».
 
-Changer de clé : `firebase functions:secrets:set PILOTAGE_KEY` puis
-`firebase deploy --only functions`. Révoquer une clé se fait dans Pilotage.
+Le résultat de chaque lancement s'affiche dans GitHub (résumé de la tâche) et
+dans Kopek (Clients → Pilotage).
 
-### Tests du relais
+Changer de clé : remplacez le secret `PILOTAGE_KEY` dans GitHub, puis révoquez
+l'ancienne dans Pilotage.
+
+### Fichiers
+
+| Fichier | Rôle |
+|---|---|
+| `.github/workflows/pilotage-sync.yml` | Tâche manuelle « Synchroniser Pilotage » |
+| `functions/sync-job.js` | Script lancé par la tâche |
+| `functions/pilotage-core.js` | Règles de synchronisation (pures, testées ; aussi chargées par Kopek pour afficher « À envoyer ») |
+| `functions/index.js` | Variante **automatique** (Firebase Functions, forfait Blaze) — non installée, gardée pour plus tard |
+
+### Tests
 
 ```bash
-cd functions && npm test
+cd functions && npm install && npm test
 ```
