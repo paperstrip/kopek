@@ -67,6 +67,11 @@
   .entry { @apply flex items-center gap-3 px-4 sm:px-5 py-3 border-b border-zinc-100 last:border-b-0 hover:bg-zinc-50/70 transition cursor-pointer; }
   .copy { @apply relative rounded-md px-1.5 -mx-1.5 py-0.5 text-left hover:bg-blue-50 hover:text-blue-700 transition cursor-copy; }
   .copy.copied { @apply bg-emerald-50 text-emerald-700; }
+  .sync { @apply inline-flex items-center h-5 px-1.5 rounded text-[11px] font-medium; }
+  .sync-ok { @apply bg-emerald-50 text-emerald-700; }
+  .sync-wait { @apply bg-zinc-100 text-zinc-500; }
+  .sync-skip { @apply bg-amber-50 text-amber-800; }
+  .sync-err { @apply bg-red-50 text-red-700 hover:bg-red-100; }
   .row { @apply flex items-center gap-4 px-5 py-3 border-b border-zinc-100 last:border-b-0; }
   .empty { @apply px-5 py-12 text-center text-sm text-zinc-500; }
 }

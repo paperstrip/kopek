@@ -4,6 +4,8 @@ import {
   signInWithEmailAndPassword,
   signOut,
   onAuthStateChanged,
+  functions,
+  httpsCallable,
   collection,
   doc,
   updateDoc,
@@ -14,7 +16,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-06-05';
+} from './firebase-config.js?v=2026-12-14-01';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -26,7 +28,9 @@ import {
   nessyInvoice,
   forecast,
   invoiceLines,
-} from './billing.js?v=2026-12-06-05';
+  nessySplit,
+  nessyAccountLines,
+} from './billing.js?v=2026-12-14-01';
 
 // =============================================================
 // Données
@@ -54,6 +58,8 @@ const STATE = {
   view: 'dashboard',
   filter: '',
   settings: null,
+  pilotage: null,       // référentiel Pilotage { projects, me, refreshedAt }
+  pilotageLog: [],
   invoices: new Map(),
   search: '',
 };
@@ -255,7 +261,7 @@ function teardown() {
   unsubs = [];
   clearTimeout(watchdog);
   STATE.clients = []; STATE.entries = []; STATE.clientsLoaded = false;
-  STATE.settings = null; STATE.invoices = new Map();
+  STATE.settings = null; STATE.invoices = new Map(); STATE.pilotage = null; STATE.pilotageLog = [];
 }
 
 function subscribe() {
@@ -299,6 +305,27 @@ function subscribe() {
     render();
     if (!$('#invoice-modal').classList.contains('hidden')) renderInvoice();
   }, (err) => showError('Lecture des factures impossible', err)));
+
+  let pilotageChecked = false;
+  unsubs.push(onSnapshot(query(collection(db, 'kopek_pilotage'), where('userId', '==', uid)), (snap) => {
+    STATE.pilotage = null;
+    snap.forEach((d) => { STATE.pilotage = { projects: [], ...d.data() }; });
+    // Référentiel vieux de plus de 12 h : on le rafraîchit discrètement.
+    if (!pilotageChecked && !snap.metadata?.fromCache) {
+      pilotageChecked = true;
+      const age = Date.now() - ms(STATE.pilotage?.refreshedAt);
+      if (STATE.pilotage && age > 12 * 3600e3) refreshPilotage({ silent: true });
+    }
+    render();
+    populateQuick(true);
+  }, (err) => showError('Lecture de Pilotage impossible', err)));
+
+  unsubs.push(onSnapshot(query(collection(db, 'kopek_pilotage_log'), where('userId', '==', uid)), (snap) => {
+    const list = [];
+    snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+    STATE.pilotageLog = list;
+    renderPilotagePanel();
+  }, () => {}));
 }
 
 function sortClients(list) {
@@ -347,6 +374,7 @@ function removeClient(id) {
 }
 
 function saveEntry(id, data) {
+  if (!id) { data = { ...data }; delete data.sync; delete data.syncRequest; }
   const payload = { ...data, date: Timestamp.fromDate(data.date) };
   if (id) {
     background(updateDoc(doc(db, COL_ENTRIES, id), payload), 'Mise à jour de la prestation impossible');
@@ -360,10 +388,11 @@ function saveEntry(id, data) {
   render();
 }
 function restoreEntry(e) {
-  const { id, ...data } = e;
+  // La ligne a été retirée de Pilotage à la suppression : sans `sync`, le relais la renverra.
+  const { id, sync, syncRequest, ...data } = e;
   const payload = { ...data, userId: STATE.user.uid, date: Timestamp.fromDate(toDate(e.date) || new Date()) };
   background(setDoc(doc(db, COL_ENTRIES, id), payload), 'Restauration de la prestation impossible');
-  upsertLocal(STATE.entries, e);
+  upsertLocal(STATE.entries, { id, ...data });
   STATE.entries.sort((a, b) => ms(a.date) - ms(b.date));
   render();
 }
@@ -394,7 +423,7 @@ function render() {
   const summary = monthSummary(STATE.clients, entries);
   FC = forecast(STATE.clients, entries, STATE.year, STATE.month, new Date());
   for (const [name, fn] of [['période', renderPeriod], ['indicateurs', renderKpis], ['nessy', renderNessy],
-    ['par client', renderByClient], ['saisie rapide', () => populateQuick()], ['prestations', renderEntries], ['export', renderExportLabel], ['clients', renderClients]]) {
+    ['par client', renderByClient], ['saisie rapide', () => populateQuick()], ['prestations', renderEntries], ['export', renderExportLabel], ['clients', renderClients], ['pilotage', renderPilotagePanel]]) {
     try { fn(summary, entries); } catch (ex) { console.error(`[kopek] rendu « ${name} » en échec`, ex); }
   }
   const ready = STATE.clientsLoaded;
@@ -485,6 +514,36 @@ function renderNessy(summary) {
   }
   nf.textContent = ftxt.trim();
   nf.className = ftxt ? `text-sm mt-1 ${fn && !fn.reachDate ? 'text-amber-700' : 'text-zinc-700'}` : 'hidden';
+
+  const split = currentNessySplit();
+  const accBox = $('#nessy-accounts');
+  accBox.classList.toggle('hidden', !splitIsUsed(split));
+  if (splitIsUsed(split)) {
+    accBox.innerHTML = split.accounts.map((a) => `<div class="flex items-center justify-between gap-3 px-3 py-2 ${a.account ? '' : 'bg-amber-50'}">
+      <div class="min-w-0">
+        <div class="font-medium">${esc(accountLabel(a.account))}</div>
+        <div class="text-xs ${a.account ? 'text-zinc-500' : 'text-amber-800'}">${a.account ? `${HOURS(a.minutes)}${a.topUp > 0 ? ` · dont ${EUR(a.topUp)} de complément` : ''}` : 'Prestations sans projet Pilotage : à compléter'}</div>
+      </div>
+      <div class="font-semibold tabular-nums whitespace-nowrap">${EUR(a.total)}</div>
+    </div>`).join('');
+  }
+}
+
+function invoiceTag(r) {
+  const done = '<span class="tag bg-emerald-50 text-emerald-800">Facturé</span>';
+  const changed = '<span class="tag bg-amber-50 text-amber-800">Facturé · modifié depuis</span>';
+  if (r.nessy) {
+    const split = currentNessySplit();
+    if (splitIsUsed(split)) {
+      const sts = split.accounts.map((a) => invoiceStatus(r.client.id, a.total, a.minutes, a.account));
+      const n = sts.filter(Boolean).length;
+      if (!n) return '';
+      if (sts.some((x) => x && x.changed)) return changed;
+      return n === sts.length ? done : `<span class="tag bg-emerald-50 text-emerald-800">Facturé ${n}/${sts.length}</span>`;
+    }
+  }
+  const st = invoiceStatus(r.client.id, r.amount, r.billedMinutes);
+  return st ? (st.changed ? changed : done) : '';
 }
 
 function projectedFor(clientId) {
@@ -498,13 +557,13 @@ function renderByClient(summary) {
   $('#by-client-count').textContent = summary.rows.length ? `${summary.rows.length} client${summary.rows.length > 1 ? 's' : ''}` : '';
   if (!summary.rows.length) { box.innerHTML = '<div class="empty">Rien à facturer ce mois.</div>'; return; }
   box.innerHTML = summary.rows.map((r) => {
-    const st = invoiceStatus(r.client.id, r.amount, r.billedMinutes);
-    const tag = st ? (st.changed ? '<span class="tag bg-amber-50 text-amber-800">Facturé · modifié depuis</span>' : '<span class="tag bg-emerald-50 text-emerald-800">Facturé</span>') : '';
+    const tag = invoiceTag(r);
     return `<div class="row gap-2 ${STATE.filter === r.client.id ? 'bg-blue-50/60' : ''}">
     <button class="flex-1 min-w-0 flex items-center gap-4 text-left" data-filter-client="${esc(r.client.id)}" title="Afficher uniquement ses prestations">
       <span class="dot" style="background:${clientColor(r.client)}"></span>
       <div class="flex-1 min-w-0">
-        <div class="font-medium truncate flex items-center gap-2"><span class="truncate">${esc(r.client.name)}</span>${tag}</div>
+        <div class="font-medium truncate">${esc(r.client.name)}</div>
+        ${tag ? `<div class="mt-0.5">${tag}</div>` : ''}
         <div class="text-xs text-zinc-500">${[r.billedMinutes ? HOURS(r.billedMinutes) : '', REAL(r.realHourly, r.billedMinutes), `${r.count} prestation${r.count > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}</div>
       </div>
       <div class="text-right flex-none">
@@ -554,7 +613,7 @@ function renderEntries(summary, entries) {
   const q = fold(STATE.search);
   const list = entries
     .filter((e) => !STATE.filter || e.clientId === STATE.filter)
-    .filter((e) => !q || fold(e.description).includes(q) || fold(getClient(e.clientId)?.name).includes(q))
+    .filter((e) => !q || fold(e.description).includes(q) || fold(getClient(e.clientId)?.name).includes(q) || fold(entryProjectLabel(e)).includes(q))
     .slice()
     .sort((a, b) => ms(b.date) - ms(a.date) || ms(b.createdAt) - ms(a.createdAt));
   const filtered = list.length !== entries.length;
@@ -588,12 +647,15 @@ function renderEntries(summary, entries) {
       const c = getClient(e.clientId);
       const flat = isFlat(e);
       const rounded = !flat && (e.billedMinutes || 0) > (e.minutes || 0);
-      const meta = [esc(c ? c.name : 'Client supprimé'), flat ? 'Forfait' : `${FR(e.rate, 0)} €/h`].join(' · ');
+      const proj = entryProjectLabel(e);
+      const meta = [esc(c ? c.name : 'Client supprimé'), proj ? esc(proj) : '', e.pilotage?.hourType ? HOUR_LABELS[e.pilotage.hourType] : '',
+        flat ? 'Forfait' : `${FR(e.rate, 0)} €/h`].filter(Boolean).join(' · ');
       return `<div class="entry group" data-id="${esc(e.id)}" tabindex="0" role="button" aria-label="Modifier : ${esc(e.description)}">
         <span class="dot" style="background:${clientColor(c)}"></span>
         <div class="flex-1 min-w-0">
           <div class="truncate">${esc(e.description) || '<span class="text-zinc-400">Sans description</span>'}</div>
           <div class="text-xs text-zinc-500 truncate">${meta}</div>
+          ${syncBadge(e) ? `<div class="mt-1">${syncBadge(e)}</div>` : ''}
         </div>
         <div class="text-right flex-none tabular-nums">
           <div class="font-medium">${EUR(entryAmount(e))}</div>
@@ -616,6 +678,7 @@ function renderEntries(summary, entries) {
     row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target === row) openEntry(e); });
     $('[data-dup]', row).addEventListener('click', () => duplicateToday(e));
     $('[data-del]', row).addEventListener('click', () => deleteWithUndo(e));
+    $('[data-retry]', row)?.addEventListener('click', () => (e.sync?.retryable === false && /projet|type d'heure/i.test(e.sync?.message || '') ? openEntry(e) : retrySync(e)));
   });
 }
 
@@ -680,6 +743,159 @@ function renderClients() {
 // =============================================================
 // Fenêtre « prestation »
 // =============================================================
+// =============================================================
+// Pilotage (outil de suivi de Nessy)
+// -------------------------------------------------------------
+// Le navigateur ne parle jamais à Pilotage : il range le projet et le type
+// d'heure sur la prestation, et le relais (functions/) fait l'envoi puis
+// réécrit `sync` sur la prestation. Ici, on ne fait qu'afficher.
+// =============================================================
+const LAST_PROJECT = 'kopek_last_pilotage_project';
+const LAST_HOURTYPE = 'kopek_last_pilotage_hourtype';
+const HOUR_LABELS = { socle: 'Socle', execution: 'Exécution', analyse: 'Analyse' };
+
+const pilotageReady = () => !!(STATE.pilotage && Array.isArray(STATE.pilotage.projects) && STATE.pilotage.projects.length);
+const accountLabel = (k) => (k ? k.charAt(0).toUpperCase() + k.slice(1) : 'Sans compte');
+
+function findProject(projectId, missionId) {
+  const list = STATE.pilotage?.projects || [];
+  if (missionId != null) {
+    for (const p of list) {
+      const m = (p.missions || []).find((x) => String(x.id) === String(missionId));
+      if (m) return { project: p, mission: m };
+    }
+  }
+  const p = list.find((x) => String(x.id) === String(projectId));
+  return p ? { project: p, mission: null } : null;
+}
+const optionValue = (pil) => (!pil ? '' : pil.missionId != null ? `m:${pil.missionId}` : pil.projectId != null ? `p:${pil.projectId}` : '');
+
+/** Compte de facturation d'une prestation Nessy : celui du projet, tel que connu aujourd'hui. */
+function entryAccount(e) {
+  if (!e.pilotage) return '';
+  const f = findProject(e.pilotage.projectId, e.pilotage.missionId);
+  return (f && f.project.entity) || e.pilotage.account || '';
+}
+function entryProjectLabel(e) {
+  if (!e.pilotage) return '';
+  const f = findProject(e.pilotage.projectId, e.pilotage.missionId);
+  return f ? `${f.project.name}${f.mission ? ' › ' + f.mission.name : ''}` : (e.pilotage.label || '');
+}
+
+/** <option> groupées par client Nessy ; projets et missions clôturés masqués (sauf celui déjà choisi). */
+function projectOptions(selected) {
+  const list = STATE.pilotage?.projects || [];
+  const closed = (st) => /cl[oô]tur|clos|ferm|termin|archiv|closed|done|inactive/i.test(st || '');
+  const groups = new Map();
+  for (const p of list) {
+    const g = p.clientName || 'Projets';
+    if (!groups.has(g)) groups.set(g, []);
+    if (!closed(p.status) || selected === `p:${p.id}`) {
+      groups.get(g).push(`<option value="p:${esc(p.id)}">${esc(p.name)}${p.entity ? ` · ${esc(accountLabel(p.entity))}` : ''}</option>`);
+    }
+    for (const m of p.missions || []) {
+      if (closed(m.status) && selected !== `m:${m.id}`) continue;
+      groups.get(g).push(`<option value="m:${esc(m.id)}">${esc(p.name)} › ${esc(m.name)}</option>`);
+    }
+  }
+  return '<option value="">Choisir un projet…</option>' + [...groups].filter(([, o]) => o.length)
+    .map(([g, o]) => `<optgroup label="${esc(g)}">${o.join('')}</optgroup>`).join('');
+}
+
+/** Ce qui est rangé sur la prestation à partir du choix du menu. */
+function pilotageFrom(value, hourType) {
+  if (!value) return null;
+  const [kind, id] = value.split(':');
+  const f = kind === 'm' ? findProject(null, id) : findProject(id, null);
+  if (!f) return null;
+  return {
+    projectId: f.project.id,
+    missionId: f.mission ? f.mission.id : null,
+    hourType,
+    account: f.project.entity || '',
+    label: `${f.project.name}${f.mission ? ' › ' + f.mission.name : ''}`,
+  };
+}
+const defaultHourType = (value) => {
+  if (!value) return store(LAST_HOURTYPE) || 'execution';
+  const [kind, id] = value.split(':');
+  const f = kind === 'm' ? findProject(null, id) : findProject(id, null);
+  return f?.project.isSocle ? 'socle' : (store(LAST_HOURTYPE) || 'execution');
+};
+
+/** Pastille de synchronisation d'une prestation Nessy. */
+function syncBadge(e) {
+  if (!isNessy(getClient(e.clientId)) || !STATE.pilotage) return '';
+  const s = e.sync;
+  if (!s) return '<span class="sync sync-wait" title="En cours d\'envoi à Pilotage">Pilotage…</span>';
+  if (s.state === 'ok') return '<span class="sync sync-ok" title="Synchronisée avec Pilotage">Pilotage ✓</span>';
+  if (s.state === 'skipped') return `<span class="sync sync-skip" title="${esc(s.message)}">Non envoyée</span>`;
+  return `<button class="sync sync-err" data-retry title="${esc(s.message)} — toucher pour réessayer">Pilotage : erreur</button>`;
+}
+
+function retrySync(e) {
+  background(updateDoc(doc(db, COL_ENTRIES, e.id), { syncRequest: Date.now() }), 'Nouvel essai impossible');
+  toast(`Nouvel envoi à Pilotage… (${e.sync?.message || ''})`.replace(' ()', ''));
+}
+
+let refreshing = false;
+async function refreshPilotage({ silent = false } = {}) {
+  if (refreshing) return;
+  refreshing = true;
+  const btn = $('#btn-pilotage-refresh');
+  if (btn) { btn.disabled = true; btn.textContent = 'Actualisation…'; }
+  try {
+    const r = await httpsCallable(functions, 'pilotageRefresh')();
+    if (!silent) toast(`${r.data.projects} projet${r.data.projects > 1 ? 's' : ''} Pilotage chargé${r.data.projects > 1 ? 's' : ''}`);
+  } catch (ex) {
+    if (!silent) {
+      const code = String(ex.code || '').replace('functions/', '');
+      const msg = {
+        'not-found': 'Le relais Pilotage n\'est pas encore installé (voir README, section Pilotage).',
+        internal: 'Le relais Pilotage n\'est pas encore installé ou a échoué (voir README).',
+        'permission-denied': 'Ce compte n\'est pas autorisé : vérifiez PILOTAGE_OWNER_UID au déploiement du relais.',
+        unauthenticated: ex.message || 'Clé Pilotage refusée : vérifiez le secret PILOTAGE_KEY.',
+      }[code] || ex.message || String(ex);
+      showError('Pilotage', { code: 'pilotage', message: msg });
+    }
+  } finally {
+    refreshing = false;
+    if (btn) { btn.disabled = false; btn.textContent = 'Actualiser les projets'; }
+  }
+}
+
+function renderPilotagePanel() {
+  if (!$('#pilotage-panel')) return;
+  $('#pilotage-uid').textContent = STATE.user?.uid || '';
+  const p = STATE.pilotage;
+  const box = $('#pilotage-status');
+  if (!p) {
+    box.innerHTML = '<div class="notice bg-zinc-50 text-zinc-700 border border-zinc-200">Pas encore connecté. Une fois le relais installé (README, section « Pilotage »), touchez « Actualiser les projets ».</div>';
+  } else {
+    const when = toDate(p.refreshedAt)?.toLocaleString('fr-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) || '';
+    const who = p.me?.name || p.me?.user?.name || p.me?.email || '';
+    const monthNessy = monthEntries().filter((e) => isNessy(getClient(e.clientId)));
+    const count = (st) => monthNessy.filter((e) => (e.sync?.state || 'wait') === st).length;
+    box.innerHTML = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div class="stat"><dt>Connecté</dt><dd class="truncate">${esc(who || 'Oui')}</dd></div>
+      <div class="stat"><dt>Projets</dt><dd>${p.projects.length}</dd></div>
+      <div class="stat"><dt>Ce mois · envoyées</dt><dd>${count('ok')} / ${monthNessy.length}</dd></div>
+      <div class="stat"><dt>Erreurs</dt><dd class="${count('error') ? 'text-red-700' : ''}">${count('error')}</dd></div>
+    </div><p class="text-xs text-zinc-500 mt-2">Projets actualisés le ${esc(when)}.</p>`;
+  }
+  const log = STATE.pilotageLog;
+  $('#pilotage-log').innerHTML = log.length ? `<div class="notice notice-danger">
+      <div class="font-medium mb-1">Suppressions refusées par Pilotage</div>
+      <ul class="list-disc pl-5 space-y-0.5">${log.map((l) => `<li>${esc(l.date || '')} · ${esc(l.description || '')} — ${esc(l.message)}</li>`).join('')}</ul>
+      <p class="mt-1 text-xs">Ces lignes existent encore dans Pilotage : à supprimer là-bas ou à signaler à Nessy.</p>
+      <button id="pilotage-log-clear" class="btn btn-ghost h-7 px-2 text-xs mt-1">J'ai traité, effacer</button></div>` : '';
+  $('#pilotage-log-clear')?.addEventListener('click', () => {
+    for (const l of STATE.pilotageLog) background(deleteDoc(doc(db, 'kopek_pilotage_log', l.id)), 'Effacement impossible');
+    STATE.pilotageLog = [];
+    renderPilotagePanel();
+  });
+}
+
 const LAST_CLIENT = 'kopek_last_client';
 const FORM = { id: null, type: 'hourly', priceTouched: false };
 
@@ -707,6 +923,12 @@ function openEntry(entry = null, { duplicate = false, keepDate = false, fromQuic
   $('#f-duplicate').classList.toggle('hidden', !FORM.id);
   $('#f-submit-next').classList.toggle('sm:inline-flex', !FORM.id);
   $('#f-error').classList.add('hidden');
+  FORM.pilotageKept = entry?.pilotage || null;
+  const pv = optionValue(entry?.pilotage) || (entry ? '' : store(LAST_PROJECT) || '');
+  $('#f-project').innerHTML = projectOptions(pv);
+  $('#f-project').value = pv;
+  if ($('#f-project').value !== pv) $('#f-project').value = '';
+  $('#f-hourtype').value = entry?.pilotage?.hourType || defaultHourType($('#f-project').value);
   refreshDescSuggestions();
   refreshForm();
   openModal('#entry-modal', entry?.description ? '#f-duration' : '#f-desc');
@@ -717,7 +939,22 @@ function clientRate(id) {
   return c && c.rate != null ? c.rate : NESSY.regieRate;
 }
 
+function refreshFormPilotage() {
+  const c = getClient($('#f-client').value);
+  const on = isNessy(c) && FORM.type === 'hourly';
+  $('#f-pilotage').classList.toggle('hidden', !on);
+  if (!on) return;
+  const ready = pilotageReady();
+  $('#f-project').parentElement.parentElement.classList.toggle('hidden', !ready);
+  const pil = ready ? pilotageFrom($('#f-project').value, $('#f-hourtype').value) : null;
+  $('#f-pilotage-hint').textContent = !ready
+    ? 'Pilotage n\'est pas encore connecté : la prestation reste dans Kopek (voir Clients → Pilotage).'
+    : pil ? `Compte de facturation : ${accountLabel(pil.account)} · envoyée à Pilotage en ${DUR(billedMinutes(parseDuration($('#f-duration').value)) || 0)} (temps facturé).`
+      : 'Le projet détermine le compte de facturation.';
+}
+
 function refreshForm() {
+  refreshFormPilotage();
   const minutes = parseDuration($('#f-duration').value);
   $$('#f-duration-chips .chip').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.min === minutes)));
   $$('.segmented [data-type]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.type === FORM.type)));
@@ -773,6 +1010,18 @@ function submitEntry(e, { keepOpen = false } = {}) {
   if (!minutes) return formError('Indiquez une durée, par exemple 1h30.', '#f-duration');
   if (!(price > 0)) return formError(FORM.type === 'flat' ? 'Indiquez le prix du forfait.' : 'Indiquez le taux horaire.', '#f-price');
 
+  let pilotage = null;
+  if (isNessy(getClient(clientId)) && FORM.type === 'hourly') {
+    if (pilotageReady()) {
+      pilotage = pilotageFrom($('#f-project').value, $('#f-hourtype').value);
+      if (!pilotage) return formError('Choisissez le projet Pilotage.', '#f-project');
+      store(LAST_PROJECT, $('#f-project').value);
+      store(LAST_HOURTYPE, $('#f-hourtype').value);
+    } else {
+      pilotage = FORM.pilotageKept;   // Pilotage indisponible : on ne perd pas un choix déjà fait
+    }
+  }
+
   saveEntry(FORM.id, {
     clientId,
     date: new Date(`${date}T12:00:00`),
@@ -781,6 +1030,7 @@ function submitEntry(e, { keepOpen = false } = {}) {
     billedMinutes: billedMinutes(minutes),
     rate: FORM.type === 'hourly' ? price : 0,
     flatPrice: FORM.type === 'flat' ? price : null,
+    pilotage,
   });
   store(LAST_CLIENT, clientId);
   if (FORM.fromQuick) { $('#q-desc').value = ''; $('#q-duration').value = ''; refreshQuick(); }
@@ -829,6 +1079,21 @@ function populateQuick(force = false) {
   $$('#quick-form [data-offset]').forEach((b) => b.setAttribute('aria-pressed', String(QUICK.date === (b.dataset.offset === '0' ? today : yesterday))));
   $('#q-date').value = QUICK.date;
   $('#q-date').dataset.active = String(QUICK.date !== today && QUICK.date !== yesterday);
+  const showPil = isNessy(getClient(sel.value)) && pilotageReady();
+  $('#q-pilotage').classList.toggle('hidden', !showPil);
+  if (showPil) {
+    const key2 = (STATE.pilotage.projects || []).map((x) => x.id).join(',');
+    if (force || QUICK.projectsKey !== key2) {
+      QUICK.projectsKey = key2;
+      const cur = $('#q-project').value || store(LAST_PROJECT) || '';
+      $('#q-project').innerHTML = projectOptions(cur);
+      $('#q-project').value = cur;
+      if ($('#q-project').value !== cur) $('#q-project').value = '';
+      if (!QUICK.hourTouched) $('#q-hourtype').value = defaultHourType($('#q-project').value);
+    }
+    const pil = pilotageFrom($('#q-project').value, $('#q-hourtype').value);
+    $('#q-account').textContent = pil ? `→ ${accountLabel(pil.account)}` : '';
+  }
   refreshQuick();
 }
 
@@ -858,12 +1123,20 @@ function submitQuick(e) {
   if (!getClient(clientId)) return quickError('Choisissez un client.', '#q-client');
   if (!description) return quickError('Ajoutez une description.', '#q-desc');
   if (!minutes) return quickError('Indiquez une durée, par exemple 1h30.', '#q-duration');
+  let pilotage = null;
+  if (isNessy(getClient(clientId)) && pilotageReady()) {
+    pilotage = pilotageFrom($('#q-project').value, $('#q-hourtype').value);
+    if (!pilotage) return quickError('Choisissez le projet Pilotage.', '#q-project');
+    store(LAST_PROJECT, $('#q-project').value);
+    store(LAST_HOURTYPE, $('#q-hourtype').value);
+  }
   const date = new Date(`${QUICK.date}T12:00:00`);
   saveEntry(null, {
     clientId, date, description, minutes,
     billedMinutes: billedMinutes(minutes),
     rate: clientRate(clientId),
     flatPrice: null,
+    pilotage,
   });
   store(LAST_CLIENT, clientId);
   if (date.getFullYear() !== STATE.year || date.getMonth() !== STATE.month) {
@@ -881,10 +1154,16 @@ function submitQuick(e) {
 
 function bindQuick() {
   $('#quick-form').addEventListener('submit', submitQuick);
+  $('#q-project').addEventListener('change', () => {
+    if (!QUICK.hourTouched) $('#q-hourtype').value = defaultHourType($('#q-project').value);
+    populateQuick();
+  });
+  $('#q-hourtype').addEventListener('change', () => { QUICK.hourTouched = true; populateQuick(); });
   $('#q-duration').addEventListener('input', refreshQuick);
   $('#q-client').addEventListener('change', () => {
     if ($('#q-client').value === '__new__') { openClient(null, { target: 'quick' }); return; }
     store(LAST_CLIENT, $('#q-client').value);
+    populateQuick(true);
     refreshDescList('#q-desc-list', $('#q-client').value);
     refreshQuick();
   });
@@ -904,15 +1183,20 @@ function bindQuick() {
 // Préparer la facture (lignes pour Dexxter) et relevé de prestations
 // =============================================================
 const ymKey = () => `${STATE.year}-${String(STATE.month + 1).padStart(2, '0')}`;
-const invoiceKey = (clientId) => `${clientId}_${ymKey()}`;
+// Nessy se facture par compte (société) : un statut « facturé » par compte.
+const invoiceKey = (clientId, account = '') => `${clientId}_${ymKey()}${account ? '_' + account : ''}`;
 const monthLabel = () => `${MONTHS[STATE.month].toLowerCase()} ${STATE.year}`;
-const INV = { clientId: null, mode: 'group' };
+const INV = { clientId: null, mode: 'group', account: '' };
+
+/** Répartition Nessy du mois affiché. */
+const currentNessySplit = () => nessySplit(monthEntries().filter((e) => isNessy(getClient(e.clientId))), entryAccount);
+const splitIsUsed = (split) => split.accounts.some((a) => a.account);
 
 // Une facture est « dépassée » si le montant OU les heures ont changé depuis :
 // sous le minimum Nessy, une heure de plus ne change pas le montant mais
 // change bien la ligne de facture.
-function invoiceStatus(clientId, amount, minutes) {
-  const rec = STATE.invoices.get(invoiceKey(clientId));
+function invoiceStatus(clientId, amount, minutes, account = '') {
+  const rec = STATE.invoices.get(invoiceKey(clientId, account));
   if (!rec) return null;
   const changed = Math.abs((rec.amount || 0) - amount) > 0.004 || (rec.minutes != null && rec.minutes !== minutes);
   return { ...rec, changed };
@@ -942,7 +1226,12 @@ function openInvoice(clientId) {
   const c = getClient(clientId);
   INV.mode = isNessy(c) ? 'group' : (store('kopek_invoice_mode') || 'group');
   $('#invoice-title').textContent = `Facture ${c ? c.name : ''} · ${MONTHS[STATE.month]} ${STATE.year}`;
-  $('#invoice-ref').value = STATE.invoices.get(invoiceKey(clientId))?.reference || '';
+  INV.account = '';
+  if (isNessy(c)) {
+    const split = currentNessySplit();
+    if (splitIsUsed(split)) INV.account = split.accounts[0].account;
+  }
+  $('#invoice-ref').value = STATE.invoices.get(invoiceKey(clientId, INV.account))?.reference || '';
   renderInvoice();
   openModal('#invoice-modal');
 }
@@ -950,6 +1239,10 @@ function openInvoice(clientId) {
 function currentInvoice() {
   const c = getClient(INV.clientId);
   if (!c) return null;
+  if (isNessy(c)) {
+    const split = currentNessySplit();
+    if (splitIsUsed(split)) return nessyAccountLines(split, INV.account, monthLabel());
+  }
   return invoiceLines(c, monthEntries(), monthLabel(), { detail: INV.mode === 'detail' });
 }
 
@@ -959,6 +1252,20 @@ function renderInvoice() {
   if (!c || !inv) return;
   $$('#invoice-mode [data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === INV.mode)));
   $('#invoice-mode').classList.toggle('hidden', isNessy(c));
+  const accBox = $('#invoice-accounts');
+  const split = isNessy(c) ? currentNessySplit() : null;
+  if (split && splitIsUsed(split)) {
+    accBox.classList.remove('hidden');
+    accBox.style.gridTemplateColumns = `repeat(${split.accounts.length}, minmax(0, 1fr))`;
+    accBox.innerHTML = split.accounts.map((a) => `<button type="button" role="radio" data-account="${esc(a.account)}" aria-checked="${a.account === INV.account}">${esc(accountLabel(a.account))} · ${EUR(a.total, 0)}</button>`).join('');
+    $$('[data-account]', accBox).forEach((b) => b.addEventListener('click', () => {
+      INV.account = b.dataset.account;
+      $('#invoice-ref').value = STATE.invoices.get(invoiceKey(INV.clientId, INV.account))?.reference || '';
+      renderInvoice();
+    }));
+  } else {
+    accBox.classList.add('hidden');
+  }
 
   $('#invoice-lines').innerHTML = inv.lines.length ? inv.lines.map((l, i) => `
     <div class="px-4 py-3">
@@ -978,7 +1285,7 @@ function renderInvoice() {
     copyText(f === 'label' ? l.label : f === 'qty' ? qtyText(l) : plain(l.price), b);
   }));
 
-  const st = invoiceStatus(c.id, inv.total, billedOf(inv));
+  const st = invoiceStatus(c.id, inv.total, billedOf(inv), INV.account);
   const now = new Date();
   const running = STATE.year === now.getFullYear() && STATE.month === now.getMonth();
   let html = '';
@@ -998,20 +1305,20 @@ function renderInvoice() {
 function markInvoiced() {
   const inv = currentInvoice();
   if (!inv) return;
-  const id = invoiceKey(INV.clientId);
+  const id = invoiceKey(INV.clientId, INV.account);
   const prev = STATE.invoices.get(id);
   const data = {
-    userId: STATE.user.uid, clientId: INV.clientId, month: ymKey(), amount: inv.total, minutes: billedOf(inv),
+    userId: STATE.user.uid, clientId: INV.clientId, month: ymKey(), account: INV.account, amount: inv.total, minutes: billedOf(inv),
     reference: $('#invoice-ref').value.trim(), invoicedAt: prev?.invoicedAt || new Date(),
   };
   background(setDoc(doc(db, COL_INVOICES, id), { ...data, invoicedAt: prev?.invoicedAt || Timestamp.fromDate(new Date()) }), 'Enregistrement du statut « facturé » impossible');
   STATE.invoices.set(id, { id, ...data });
   render();
   closeModals();
-  toast('Marqué comme facturé');
+  toast(INV.account ? `${accountLabel(INV.account)} marqué comme facturé` : 'Marqué comme facturé');
 }
 function unmarkInvoiced() {
-  const id = invoiceKey(INV.clientId);
+  const id = invoiceKey(INV.clientId, INV.account);
   background(deleteDoc(doc(db, COL_INVOICES, id)), 'Annulation du statut impossible');
   STATE.invoices.delete(id);
   render();
@@ -1056,7 +1363,7 @@ function printStatement() {
       </div>
     </div>
     <h1 style="font-size:17pt;font-weight:600;margin:0">Relevé de prestations</h1>
-    <div style="color:#52525b;margin:2px 0 18px">${MONTHS[STATE.month]} ${STATE.year}${$('#invoice-ref').value.trim() ? ` · se rapporte à la facture ${esc($('#invoice-ref').value.trim())}` : ''}</div>
+    <div style="color:#52525b;margin:2px 0 18px">${MONTHS[STATE.month]} ${STATE.year}${INV.account ? ` · compte de facturation ${esc(accountLabel(INV.account))}` : ''}${$('#invoice-ref').value.trim() ? ` · se rapporte à la facture ${esc($('#invoice-ref').value.trim())}` : ''}</div>
     <table>
       <thead><tr><th>Date</th><th>Description</th><th class="num">Temps réel</th><th class="num">Facturé</th><th class="num">Tarif</th><th class="num">Montant HTVA</th></tr></thead>
       <tbody>
@@ -1080,7 +1387,7 @@ function printStatement() {
     ${isNessy(c) ? 'Contrat : socle 2 000 € pour 25 h, régie à 80 €/h, minimum garanti de 3 500 € HTVA par mois.' : ''} Établi le ${new Date().toLocaleDateString('fr-BE')}.</p>`;
   const prevTitle = document.title;
   // Le titre devient le nom proposé pour le fichier PDF.
-  document.title = `Releve_${slug(c.name)}_${ymKey()}`;
+  document.title = `Releve_${slug(c.name)}${INV.account ? '_' + slug(INV.account) : ''}_${ymKey()}`;
   const restore = () => { document.title = prevTitle; window.removeEventListener('afterprint', restore); };
   window.addEventListener('afterprint', restore);
   setTimeout(() => window.print(), 50);
@@ -1234,11 +1541,13 @@ function exportCsv() {
   const summary = monthSummary(STATE.clients, entries);
   const num = (n, d = 2) => Number(n || 0).toFixed(d).replace('.', ',');
   const day = (v) => { const d = toDate(v); return d ? d.toLocaleDateString('fr-BE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''; };
-  const rows = [['Date', 'Client', 'Description', 'Minutes réelles', 'Minutes facturées', 'Heures facturées', 'Type', 'Taux (€/h)', 'Montant HTVA (€)']];
+  const rows = [['Date', 'Client', 'Description', 'Minutes réelles', 'Minutes facturées', 'Heures facturées', 'Type', 'Taux (€/h)', 'Montant HTVA (€)', 'Projet Pilotage', 'Type d\'heure', 'Compte de facturation', 'Pilotage']];
+  const syncLabel = (e) => (!isNessy(getClient(e.clientId)) ? '' : !e.sync ? 'en attente' : e.sync.state === 'ok' ? 'envoyée' : e.sync.state === 'skipped' ? 'non envoyée' : 'erreur');
   for (const e of entries) {
     const c = getClient(e.clientId);
     rows.push([day(e.date), c?.name || 'Client supprimé', e.description || '', e.minutes || 0, isFlat(e) ? 0 : e.billedMinutes || 0,
-      num(isFlat(e) ? 0 : (e.billedMinutes || 0) / 60), isFlat(e) ? 'Forfait' : 'Horaire', isFlat(e) ? '' : num(e.rate), num(entryAmount(e))]);
+      num(isFlat(e) ? 0 : (e.billedMinutes || 0) / 60), isFlat(e) ? 'Forfait' : 'Horaire', isFlat(e) ? '' : num(e.rate), num(entryAmount(e)),
+      entryProjectLabel(e), e.pilotage?.hourType ? HOUR_LABELS[e.pilotage.hourType] : '', e.pilotage ? accountLabel(entryAccount(e)) : '', syncLabel(e)]);
   }
   rows.push([]);
   rows.push(['Synthèse', `${MONTHS[STATE.month]} ${STATE.year}`]);
@@ -1246,6 +1555,10 @@ function exportCsv() {
   for (const r of summary.rows) {
     rows.push([r.client.name, num(r.billedMinutes / 60), num(r.amount), num(r.realHourly / 60)]);
     if (r.nessy && r.nessy.topUp > 0) rows.push(['  dont complément au minimum garanti', '', num(r.nessy.topUp)]);
+    if (r.nessy) {
+      const split = currentNessySplit();
+      if (splitIsUsed(split)) for (const a of split.accounts) rows.push([`  ${accountLabel(a.account)}`, num(a.minutes / 60), num(a.total), num(a.realMinutes / 60)]);
+    }
   }
   if (!client) rows.push(['Total', num(summary.billedMinutes / 60), num(summary.total), num(summary.realHourly / 60)]);
 
@@ -1297,6 +1610,20 @@ function bindUi() {
     refreshForm();
   });
   $('#f-duration').addEventListener('input', refreshForm);
+  $('#f-project').addEventListener('change', () => {
+    $('#f-hourtype').value = defaultHourType($('#f-project').value);
+    refreshForm();
+  });
+  $('#f-hourtype').addEventListener('change', refreshForm);
+  $('#btn-pilotage-refresh').addEventListener('click', () => refreshPilotage());
+  $('#btn-pilotage-resend').addEventListener('click', () => {
+    // Prestations du mois affiché pas encore acceptées par Pilotage (avec un projet) : nouvel envoi.
+    const todo = monthEntries().filter((e) => isNessy(getClient(e.clientId)) && e.pilotage && e.sync?.state !== 'ok');
+    const missing = monthEntries().filter((e) => isNessy(getClient(e.clientId)) && !isFlat(e) && !e.pilotage).length;
+    for (const e of todo) background(updateDoc(doc(db, COL_ENTRIES, e.id), { syncRequest: Date.now() }), 'Renvoi impossible');
+    toast(`${todo.length} prestation${todo.length > 1 ? 's' : ''} renvoyée${todo.length > 1 ? 's' : ''}${missing ? ` · ${missing} sans projet à compléter` : ''}`);
+  });
+  $('#pilotage-uid-copy').addEventListener('click', (e) => copyText(STATE.user?.uid || '', e.currentTarget));
   $('#f-price').addEventListener('input', () => { FORM.priceTouched = true; refreshForm(); });
   $$('#f-duration-chips .chip').forEach((b) => b.addEventListener('click', () => {
     $('#f-duration').value = DUR(+b.dataset.min).replace(/\s/g, '').replace('min', 'm');

@@ -27,6 +27,7 @@ import {
   endAt,
   onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js';
 
 // =============================================================
 // 🔧 CONFIGURATION FIREBASE · Projet kopek-4ffe6
@@ -46,6 +47,8 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
+// Relais Pilotage (Firebase Functions) — même région que dans functions/index.js.
+const functions = getFunctions(app, 'europe-west1');
 
 // Persistance de session · localStorage · reste connecté entre visites
 setPersistence(auth, browserLocalPersistence).catch((e) => console.warn('setPersistence', e));
@@ -57,6 +60,8 @@ export {
   app,
   auth,
   db,
+  functions,
+  httpsCallable,
   // Auth
   signInWithEmailAndPassword,
   signOut,

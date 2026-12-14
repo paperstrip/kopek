@@ -283,3 +283,68 @@ function asDate(v) {
   return new Date(v);
 }
 const toTime = (v) => asDate(v).getTime();
+
+// =============================================================
+// Nessy réparti entre ses comptes de facturation (sociétés)
+// -------------------------------------------------------------
+// La règle des 3 500 € s'applique au total du mois, comme avant. Chaque
+// compte paie ensuite ses heures (× tarif) et ses forfaits ; le complément
+// au minimum garanti est réparti au prorata des heures facturées.
+// La somme des parts est toujours égale au total (au centime).
+// =============================================================
+export function nessySplit(entries, accountOf) {
+  const inv = nessyInvoice(entries);
+  if (!inv.active) return { invoice: inv, accounts: [] };
+  const by = new Map();
+  for (const e of entries) {
+    const k = accountOf(e) || '';
+    if (!by.has(k)) by.set(k, { account: k, entries: [], minutes: 0, realMinutes: 0, hourlyEur: 0, flatEur: 0 });
+    const a = by.get(k);
+    a.entries.push(e);
+    if (isFlat(e)) { a.flatEur += Number(e.flatPrice); continue; }
+    a.minutes += e.billedMinutes || 0;
+    a.realMinutes += e.minutes || 0;
+    a.hourlyEur += entryAmount(e);
+  }
+  const accounts = [...by.values()];
+  const totalMin = accounts.reduce((s, a) => s + a.minutes, 0);
+  const totalFlat = accounts.reduce((s, a) => s + a.flatEur, 0);
+  // Part « heures » de la facture (ce qui n'est ni forfait ni complément).
+  const hoursPart = inv.total - inv.flatEur - inv.topUp;
+  const hourlySum = accounts.reduce((s, a) => s + a.hourlyEur, 0);
+  for (const a of accounts) {
+    const weight = totalMin > 0 ? a.minutes / totalMin : (totalFlat > 0 ? a.flatEur / totalFlat : 1 / accounts.length);
+    a.hoursEur = r2(hourlySum > 0 ? hoursPart * (a.hourlyEur / hourlySum) : 0);
+    a.topUp = r2(inv.topUp * weight);
+    a.flatEur = r2(a.flatEur);
+    a.total = r2(a.hoursEur + a.flatEur + a.topUp);
+  }
+  // Les arrondis au centime peuvent laisser un écart d'un centime : on l'impute
+  // au compte le plus important pour que la somme tombe juste.
+  const gap = r2(inv.total - accounts.reduce((s, a) => s + a.total, 0));
+  if (gap !== 0 && accounts.length) {
+    const big = accounts.reduce((m, a) => (a.total > m.total ? a : m), accounts[0]);
+    if (big.topUp > 0) big.topUp = r2(big.topUp + gap); else big.hoursEur = r2(big.hoursEur + gap);
+    big.total = r2(big.total + gap);
+  }
+  accounts.sort((a, b) => (a.account === '') - (b.account === '') || a.account.localeCompare(b.account));
+  return { invoice: inv, accounts };
+}
+
+/** Lignes de facture Nessy pour un compte de facturation donné. */
+export function nessyAccountLines(split, account, monthLabel, { detail = false } = {}) {
+  const a = split.accounts.find((x) => x.account === account);
+  if (!a) return { lines: [], total: 0, entries: [] };
+  const fake = { id: '__nessy_account__', contract: null };
+  const base = invoiceLines(fake, a.entries.map((e) => ({ ...e, clientId: fake.id })), monthLabel, { detail });
+  // Les lignes d'heures sont recalées sur la part « heures » du compte (identique
+  // tant que le tarif est 80 €/h) ; le complément devient une ligne à part.
+  const lines = base.lines.filter((l) => !l.topUp);
+  const linesSum = r2(lines.reduce((s, l) => s + l.amount, 0));
+  const drift = r2(a.hoursEur + a.flatEur - linesSum);
+  if (Math.abs(drift) >= 0.01 && lines.length) { const l = lines[0]; l.amount = r2(l.amount + drift); l.price = l.qty ? r2(l.amount / l.qty) : l.amount; }
+  if (a.topUp > 0.004) {
+    lines.push({ label: `Complément au minimum garanti mensuel — ${monthLabel} (quote-part)`, qty: 1, unit: 'forfait', price: a.topUp, amount: a.topUp, topUp: true });
+  }
+  return { lines, total: a.total, entries: base.entries, account: a };
+}

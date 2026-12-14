@@ -9,7 +9,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-06-05';
+  window.KOPEK_VERSION = '2026-12-14-01';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -29,7 +29,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-06-05">
+<link rel="stylesheet" href="./styles.css?v=2026-12-14-01">
 </head>
 <body class="min-h-screen bg-zinc-50 text-zinc-900 font-sans antialiased">
 
@@ -145,6 +145,11 @@
               <button type="button" id="q-more" class="underline underline-offset-2 hover:text-zinc-900">Forfait, autre tarif…</button>
             </div>
           </div>
+          <div id="q-pilotage" class="hidden mt-2 flex items-center gap-2">
+            <select id="q-project" class="field field-sm flex-1 min-w-0" aria-label="Projet Pilotage"></select>
+            <select id="q-hourtype" class="field field-sm w-36 flex-none" aria-label="Type d'heure"><option value="socle">Socle</option><option value="execution">Exécution</option><option value="analyse">Analyse</option></select>
+            <span id="q-account" class="text-xs text-zinc-500 w-28 truncate flex-none"></span>
+          </div>
           <div id="q-error" class="hidden mt-2 text-xs text-red-700"></div>
         </form>
 
@@ -188,6 +193,7 @@
             <div class="stat"><dt>Au-delà</dt><dd id="nessy-surplus"></dd></div>
             <div class="stat"><dt>Forfaits</dt><dd id="nessy-flat"></dd></div>
           </dl>
+          <div id="nessy-accounts" class="hidden mt-3 rounded-lg border border-zinc-200 divide-y divide-zinc-100 text-sm"></div>
           <details class="mt-3 text-xs text-zinc-500">
             <summary class="cursor-pointer select-none hover:text-zinc-800">Règles du contrat</summary>
             <p class="mt-2 leading-relaxed">Socle 2 000 € pour 25 h, puis régie à 80 €/h. Le minimum garanti de 3 500 € (43,75 h) est dû dès la première prestation du mois ; chaque heure au-delà est facturée en plus.</p>
@@ -220,6 +226,25 @@
     <section class="panel">
       <div id="clients-list"></div>
     </section>
+
+    <section class="panel p-5" id="pilotage-panel">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="font-semibold">Pilotage (Nessy)</h2>
+          <p class="text-sm text-zinc-500">Les prestations Nessy sont envoyées automatiquement à l'outil de suivi de Nessy.</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button id="btn-pilotage-resend" class="btn btn-ghost">Renvoyer le mois</button>
+          <button id="btn-pilotage-refresh" class="btn btn-secondary">Actualiser les projets</button>
+        </div>
+      </div>
+      <div id="pilotage-status" class="mt-4 text-sm"></div>
+      <div id="pilotage-log" class="mt-4"></div>
+      <details class="mt-4 text-xs text-zinc-500">
+        <summary class="cursor-pointer select-none hover:text-zinc-800">Identifiant de votre compte (pour l'installation du relais)</summary>
+        <div class="mt-2 flex items-center gap-2"><code id="pilotage-uid" class="px-2 py-1 rounded bg-zinc-100 text-zinc-800 break-all"></code><button id="pilotage-uid-copy" class="btn btn-ghost h-7 px-2 text-xs">Copier</button></div>
+      </details>
+    </section>
   </main>
 
   <!-- Bouton flottant mobile -->
@@ -250,6 +275,19 @@
           </div>
           <input id="f-date" type="date" class="field" />
         </div>
+      </div>
+      <div id="f-pilotage" class="hidden rounded-lg border border-blue-100 bg-blue-50/50 p-3">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2">
+            <label for="f-project" class="field-label">Projet Pilotage</label>
+            <select id="f-project" class="field"></select>
+          </div>
+          <div>
+            <label for="f-hourtype" class="field-label">Type d'heure</label>
+            <select id="f-hourtype" class="field"><option value="socle">Socle</option><option value="execution">Exécution</option><option value="analyse">Analyse</option></select>
+          </div>
+        </div>
+        <p id="f-pilotage-hint" class="text-xs text-zinc-600 mt-2"></p>
       </div>
       <div>
         <label for="f-desc" class="field-label">Description</label>
@@ -345,6 +383,7 @@
     </div>
     <div class="modal-body space-y-4">
       <div id="invoice-status"></div>
+      <div id="invoice-accounts" class="hidden segmented w-full" role="radiogroup" aria-label="Compte de facturation"></div>
       <div class="flex flex-wrap items-center justify-between gap-3">
         <p class="text-sm text-zinc-500">Recopiez ces lignes dans Dexxter. Touchez une valeur pour la copier.</p>
         <div id="invoice-mode" class="segmented w-full sm:w-72" role="radiogroup">
@@ -402,7 +441,7 @@
 
 <div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-06-05"></script>
-<script type="module" src="./app.js?v=2026-12-06-05"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-14-01"></script>
+<script type="module" src="./app.js?v=2026-12-14-01"></script>
 </body>
 </html>
