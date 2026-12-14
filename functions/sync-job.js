@@ -10,7 +10,7 @@
 import { appendFileSync } from 'node:fs';
 import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
-import { callPilotage, normalizeProjects, syncAll } from './pilotage-core.js';
+import { callPilotage, normalizeProjects, syncAll, describeShape } from './pilotage-core.js';
 
 function fail(msg) {
   console.error(`::error::${msg}`);
@@ -40,10 +40,17 @@ const list = normalizeProjects(projects.data, clients.ok ? clients.data : []);
 const ref = db.collection('kopek_pilotage').doc(uid);
 await ref.set({ userId: uid, me: me.data ?? null, projects: list, refreshedAt: FieldValue.serverTimestamp() }, { merge: true });
 say(`Projets Pilotage : ${list.length}`);
+// Forme des réponses (noms de champs uniquement, aucune valeur) : diagnostic si la liste est vide.
+if (!list.length || process.env.PILOTAGE_DEBUG) {
+  say(`Forme de /me : ${describeShape(me.data)}`);
+  say(`Forme de /clients : ${clients.ok ? describeShape(clients.data) : 'erreur ' + clients.status + ' ' + clients.error.message}`);
+  say(`Forme de /projects : ${describeShape(projects.data)}`);
+}
 
 // 2) Prestations.
 if (/projets seulement/i.test(SYNC_MODE)) {
   say('Mode « projets seulement » : aucune prestation envoyée.');
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Synchronisation Pilotage\n\n${summary.join('\n\n')}\n`);
 } else {
   const snap = await db.collection('kopek_entries').where('userId', '==', uid).get();
   const entries = snap.docs.map((d) => ({ id: d.id, ...d.data() }));

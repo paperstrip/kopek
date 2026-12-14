@@ -152,25 +152,62 @@ export async function syncEntry({ before, after, entryId, ctx, now = new Date() 
  * Normalise le référentiel renvoyé par Pilotage (forme tolérante) :
  * [{ id, name, clientName, entity, status, isSocle, missions: [{ id, name, status }] }]
  */
+// Formes de liste rencontrées dans les API : tableau nu, ou rangé sous une clé.
+const LIST_KEYS = ['projects', 'items', 'results', 'data', 'rows', 'records'];
+function asList(d, key) {
+  if (Array.isArray(d)) return d;
+  if (!d || typeof d !== 'object') return [];
+  for (const k of [key, ...LIST_KEYS]) {
+    if (Array.isArray(d[k])) return d[k];
+    if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])) {
+      const inner = asList(d[k], key);
+      if (inner.length) return inner;
+    }
+  }
+  return [];
+}
+
 export function normalizeProjects(projectsData, clientsData) {
-  const list = (d, k) => (Array.isArray(d) ? d : Array.isArray(d?.[k]) ? d[k] : []);
-  const clients = new Map(list(clientsData, 'clients').map((c) => [String(c.id), c.name || '']));
-  const raw = list(projectsData, 'projects');
-  const looseMissions = list(projectsData, 'missions');
-  return raw.map((p) => {
+  const clientsRaw = asList(clientsData, 'clients');
+  const clients = new Map(clientsRaw.map((c) => [String(c.id), c.name || '']));
+  let raw = asList(projectsData, 'projects');
+  // Projets éventuellement rangés à l'intérieur des clients : [{ id, name, projects: [...] }].
+  if (!raw.length || raw.every((x) => Array.isArray(x.projects))) {
+    const nested = [];
+    for (const c of [...raw, ...clientsRaw]) {
+      for (const p of Array.isArray(c.projects) ? c.projects : []) nested.push({ client_id: c.id, client_name: c.name, ...p });
+    }
+    if (nested.length) raw = nested;
+  }
+  const looseMissions = asList(projectsData, 'missions').filter((m) => m && m.project_id != null);
+  const seen = new Set();
+  return raw.filter((p) => p && p.id != null && !seen.has(String(p.id)) && seen.add(String(p.id))).map((p) => {
     const missions = (Array.isArray(p.missions) ? p.missions : looseMissions.filter((m) => String(m.project_id) === String(p.id)))
-      .map((m) => ({ id: m.id, name: m.name || `Mission ${m.id}`, status: m.status || '' }));
+      .map((m) => ({ id: m.id, name: m.name || m.title || `Mission ${m.id}`, status: m.status || '' }));
     return {
       id: p.id,
-      name: p.name || `Projet ${p.id}`,
+      name: p.name || p.title || `Projet ${p.id}`,
       clientId: p.client_id ?? p.client?.id ?? null,
       clientName: p.client_name || p.client?.name || clients.get(String(p.client_id)) || '',
-      entity: p.entity || '',
+      entity: p.entity || p.billing_entity || '',
       status: p.status || '',
-      isSocle: !!(p.is_socle ?? p.isSocle),
+      isSocle: !!(p.is_socle ?? p.isSocle ?? p.socle),
       missions,
     };
   }).sort((a, b) => (a.clientName + a.name).localeCompare(b.clientName + b.name, 'fr'));
+}
+
+/**
+ * Décrit la forme d'une réponse sans aucune valeur : noms de champs, types,
+ * nombre d'éléments. Sert au diagnostic dans le résumé GitHub.
+ */
+export function describeShape(v, depth = 0) {
+  if (Array.isArray(v)) return `tableau(${v.length})${v.length && depth < 3 ? ' de ' + describeShape(v[0], depth + 1) : ''}`;
+  if (v && typeof v === 'object') {
+    if (depth >= 3) return 'objet';
+    return `{ ${Object.keys(v).slice(0, 25).map((k) => `${k}: ${describeShape(v[k], depth + 1)}`).join(', ')} }`;
+  }
+  return v === null ? 'null' : typeof v;
 }
 
 // =============================================================

@@ -154,3 +154,20 @@ test('relais automatique : une prestation marquée supprimée est retirée, pas 
   const r = await syncEntry({ before: { ...e, deleted: false }, after: e, entryId: 'abc', ctx: f.ctx });
   assert.deepEqual(f.calls.map((c) => c.method), ['DELETE']); assert.equal(r.remove, true);
 });
+
+import { describeShape } from '../pilotage-core.js';
+
+test('référentiel : projets sous data/items ou rangés dans les clients', () => {
+  assert.equal(normalizeProjects({ items: [{ id: 1, name: 'A' }] }, []).length, 1);
+  assert.equal(normalizeProjects({ data: { projects: [{ id: 1, title: 'A' }] } }, [])[0].name, 'A');
+  const nested = normalizeProjects([{ id: 7, name: 'Client X', projects: [{ id: 3, name: 'Site', entity: 'wecocoon' }] }], []);
+  assert.deepEqual([nested[0].id, nested[0].clientName, nested[0].entity], [3, 'Client X', 'wecocoon']);
+  const viaClients = normalizeProjects([], [{ id: 7, name: 'Client X', projects: [{ id: 4, name: 'Appli' }] }]);
+  assert.equal(viaClients[0].clientName, 'Client X');
+});
+
+test('diagnostic de forme : aucune valeur, seulement la structure', () => {
+  const d = describeShape({ projects: [{ id: 3, name: 'Secret client', entity: 'wecocoon' }], total: 1 });
+  assert.equal(d, '{ projects: tableau(1) de { id: number, name: string, entity: string }, total: number }');
+  assert.doesNotMatch(d, /Secret|wecocoon/);
+});
