@@ -171,3 +171,14 @@ test('diagnostic de forme : aucune valeur, seulement la structure', () => {
   assert.equal(d, '{ projects: tableau(1) de { id: number, name: string, entity: string }, total: number }');
   assert.doesNotMatch(d, /Secret|wecocoon/);
 });
+
+test('prestation exclue manuellement : jamais envoyée, retirée si déjà envoyée', async () => {
+  const { toPayload, syncEntry } = await import('../pilotage-core.js');
+  const e = { userId: 'u', clientId: 'nessy-u', date: new Date('2026-12-01T12:00:00Z'), description: 'Report', billedMinutes: 360, minutes: 360, rate: 80, pilotage: { projectId: '1', hourType: 'execution' }, pilotageExclude: true };
+  assert.ok(toPayload(e, 'x').skip);
+  const calls = [];
+  const ctx = { key: 'k', fetch: async (url, opt) => { calls.push(opt.method); return { ok: true, status: 204, text: async () => '' }; } };
+  const r = await syncEntry({ after: { ...e, sync: { state: 'ok', pilotageId: 9 } }, entryId: 'x', ctx });
+  assert.equal(r.sync.state, 'skipped');
+  assert.deepEqual(calls, ['DELETE']);
+});

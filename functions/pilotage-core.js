@@ -34,6 +34,7 @@ export const isNessyEntry = (entry) => !!entry && entry.clientId === `nessy-${en
  * elle ne peut pas être envoyée.
  */
 export function toPayload(entry, entryId) {
+  if (entry.pilotageExclude) return { skip: 'Exclue de Pilotage (choix manuel), par exemple une ligne de report déjà détaillée ailleurs.' };
   if (entry.flatPrice != null && Number(entry.flatPrice) > 0) return { skip: 'Forfait : non envoyé à Pilotage (pas de temps à déclarer).' };
   const project = entry.pilotage?.projectId;
   const mission = entry.pilotage?.missionId;

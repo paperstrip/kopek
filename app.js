@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-16-01';
+} from './firebase-config.js?v=2026-12-16-02';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,9 +30,9 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-16-01';
+} from './billing.js?v=2026-12-16-02';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState } from './functions/pilotage-core.js?v=2026-12-16-01';
+import { localSyncState } from './functions/pilotage-core.js?v=2026-12-16-02';
 
 // =============================================================
 // Données
@@ -841,6 +841,7 @@ function syncBadge(e) {
   if (!st) return '';
   if (st.state === 'ok') return '<span class="sync sync-ok" title="Synchronisée avec Pilotage">Pilotage ✓</span>';
   if (st.state === 'pending') return `<span class="sync sync-wait" title="Partira au prochain « Synchroniser »">${st.changed ? 'Modifiée · à renvoyer' : 'À envoyer'}</span>`;
+  if (e.pilotageExclude) return `<span class="sync sync-skip" title="${esc(st.message)}">Hors Pilotage</span>`;
   if (st.state === 'skipped') return `<span class="sync sync-skip" title="${esc(st.message)}">Non envoyée</span>`;
   return `<button class="sync sync-err" data-retry title="${esc(st.message)} — toucher pour la renvoyer au prochain envoi">Pilotage : erreur</button>`;
 }
@@ -925,6 +926,7 @@ function openEntry(entry = null, { duplicate = false, keepDate = false, fromQuic
   $('#f-project').value = pv;
   if ($('#f-project').value !== pv) $('#f-project').value = '';
   $('#f-hourtype').value = entry?.pilotage?.hourType || defaultHourType($('#f-project').value);
+  $('#f-exclude').checked = !!entry?.pilotageExclude;
   refreshDescSuggestions();
   refreshForm();
   openModal('#entry-modal', entry?.description ? '#f-duration' : '#f-desc');
@@ -941,9 +943,12 @@ function refreshFormPilotage() {
   $('#f-pilotage').classList.toggle('hidden', !on);
   if (!on) return;
   const ready = pilotageReady();
-  $('#f-project').parentElement.parentElement.classList.toggle('hidden', !ready);
+  const excluded = $('#f-exclude').checked;
+  $('#f-project').parentElement.parentElement.classList.toggle('hidden', !ready || excluded);
   const pil = ready ? pilotageFrom($('#f-project').value, $('#f-hourtype').value) : null;
-  $('#f-pilotage-hint').textContent = !ready
+  $('#f-pilotage-hint').textContent = excluded
+    ? 'Comptée et facturée dans Kopek, mais jamais envoyée à Pilotage (retirée de Pilotage si elle y était déjà).'
+    : !ready
     ? 'Pilotage n\'est pas encore connecté : la prestation reste dans Kopek (voir Clients → Pilotage).'
     : pil ? `Compte de facturation : ${accountLabel(pil.account)} · envoyée à Pilotage en ${DUR(billedMinutes(parseDuration($('#f-duration').value)) || 0)} (temps facturé).`
       : 'Le projet détermine le compte de facturation.';
@@ -1007,7 +1012,10 @@ function submitEntry(e, { keepOpen = false } = {}) {
   if (!(price > 0)) return formError(FORM.type === 'flat' ? 'Indiquez le prix du forfait.' : 'Indiquez le taux horaire.', '#f-price');
 
   let pilotage = null;
-  if (isNessy(getClient(clientId)) && FORM.type === 'hourly') {
+  const pilotageExclude = isNessy(getClient(clientId)) && FORM.type === 'hourly' && $('#f-exclude').checked;
+  if (pilotageExclude) {
+    pilotage = FORM.pilotageKept;
+  } else if (isNessy(getClient(clientId)) && FORM.type === 'hourly') {
     if (pilotageReady()) {
       pilotage = pilotageFrom($('#f-project').value, $('#f-hourtype').value);
       if (!pilotage) return formError('Choisissez le projet Pilotage.', '#f-project');
@@ -1027,6 +1035,7 @@ function submitEntry(e, { keepOpen = false } = {}) {
     rate: FORM.type === 'hourly' ? price : 0,
     flatPrice: FORM.type === 'flat' ? price : null,
     pilotage,
+    pilotageExclude,
   });
   store(LAST_CLIENT, clientId);
   if (FORM.fromQuick) { $('#q-desc').value = ''; $('#q-duration').value = ''; refreshQuick(); }
@@ -1550,7 +1559,7 @@ function exportCsv() {
   const num = (n, d = 2) => Number(n || 0).toFixed(d).replace('.', ',');
   const day = (v) => { const d = toDate(v); return d ? d.toLocaleDateString('fr-BE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''; };
   const rows = [['Date', 'Client', 'Description', 'Minutes réelles', 'Minutes facturées', 'Heures facturées', 'Type', 'Taux (€/h)', 'Montant HTVA (€)', 'Projet Pilotage', 'Type d\'heure', 'Compte de facturation', 'Pilotage', 'ID']];
-  const syncLabel = (e) => (!isNessy(getClient(e.clientId)) ? '' : !e.sync ? 'en attente' : e.sync.state === 'ok' ? 'envoyée' : e.sync.state === 'skipped' ? 'non envoyée' : 'erreur');
+  const syncLabel = (e) => (!isNessy(getClient(e.clientId)) ? '' : e.pilotageExclude ? 'hors Pilotage' : !e.sync ? 'en attente' : e.sync.state === 'ok' ? 'envoyée' : e.sync.state === 'skipped' ? 'non envoyée' : 'erreur');
   for (const e of entries) {
     const c = getClient(e.clientId);
     rows.push([day(e.date), c?.name || 'Client supprimé', e.description || '', e.minutes || 0, isFlat(e) ? 0 : e.billedMinutes || 0,
@@ -1667,6 +1676,7 @@ function bindUi() {
     refreshForm();
   });
   $('#f-hourtype').addEventListener('change', refreshForm);
+  $('#f-exclude').addEventListener('change', refreshForm);
   $('#pilotage-uid-copy').addEventListener('click', (e) => copyText(STATE.user?.uid || '', e.currentTarget));
   $('#f-price').addEventListener('input', () => { FORM.priceTouched = true; refreshForm(); });
   $$('#f-duration-chips .chip').forEach((b) => b.addEventListener('click', () => {
