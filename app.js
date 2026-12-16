@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-14-03';
+} from './firebase-config.js?v=2026-12-16-01';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,9 +30,9 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-14-03';
+} from './billing.js?v=2026-12-16-01';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState } from './functions/pilotage-core.js?v=2026-12-14-03';
+import { localSyncState } from './functions/pilotage-core.js?v=2026-12-16-01';
 
 // =============================================================
 // Données
@@ -133,6 +133,7 @@ const ICONS = {
   copy: 'M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2ZM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2',
   trash: 'M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2',
   download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+  upload: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',
   logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
   x: 'M18 6 6 18M6 6l12 12',
   alert: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM12 8v4M12 16h.01',
@@ -1548,13 +1549,13 @@ function exportCsv() {
   const summary = monthSummary(STATE.clients, entries);
   const num = (n, d = 2) => Number(n || 0).toFixed(d).replace('.', ',');
   const day = (v) => { const d = toDate(v); return d ? d.toLocaleDateString('fr-BE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : ''; };
-  const rows = [['Date', 'Client', 'Description', 'Minutes réelles', 'Minutes facturées', 'Heures facturées', 'Type', 'Taux (€/h)', 'Montant HTVA (€)', 'Projet Pilotage', 'Type d\'heure', 'Compte de facturation', 'Pilotage']];
+  const rows = [['Date', 'Client', 'Description', 'Minutes réelles', 'Minutes facturées', 'Heures facturées', 'Type', 'Taux (€/h)', 'Montant HTVA (€)', 'Projet Pilotage', 'Type d\'heure', 'Compte de facturation', 'Pilotage', 'ID']];
   const syncLabel = (e) => (!isNessy(getClient(e.clientId)) ? '' : !e.sync ? 'en attente' : e.sync.state === 'ok' ? 'envoyée' : e.sync.state === 'skipped' ? 'non envoyée' : 'erreur');
   for (const e of entries) {
     const c = getClient(e.clientId);
     rows.push([day(e.date), c?.name || 'Client supprimé', e.description || '', e.minutes || 0, isFlat(e) ? 0 : e.billedMinutes || 0,
       num(isFlat(e) ? 0 : (e.billedMinutes || 0) / 60), isFlat(e) ? 'Forfait' : 'Horaire', isFlat(e) ? '' : num(e.rate), num(entryAmount(e)),
-      entryProjectLabel(e), e.pilotage?.hourType ? HOUR_LABELS[e.pilotage.hourType] : '', e.pilotage ? accountLabel(entryAccount(e)) : '', syncLabel(e)]);
+      entryProjectLabel(e), e.pilotage?.hourType ? HOUR_LABELS[e.pilotage.hourType] : '', e.pilotage ? accountLabel(entryAccount(e)) : '', syncLabel(e), e.id]);
   }
   rows.push([]);
   rows.push(['Synthèse', `${MONTHS[STATE.month]} ${STATE.year}`]);
@@ -1577,6 +1578,48 @@ function exportCsv() {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
   toast(client ? `Export de ${client.name} téléchargé` : 'Export du mois téléchargé');
+}
+
+/** Lecture d'un CSV « ; » (guillemets doublés, retours à la ligne entre guillemets). */
+function parseCsv(text) {
+  const rows = []; let row = []; let cell = ''; let q = false;
+  const t = text.replace(/^﻿/, '');
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) {
+      if (ch === '"' && t[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ';') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+/** Réimport d'un export Kopek dont seules les descriptions ont été retouchées.
+ * Seule la colonne Description est appliquée, aux prestations reconnues par leur ID. */
+async function importDescriptions(file) {
+  const rows = parseCsv(await file.text());
+  const head = rows.findIndex((r) => r.includes('ID') && r.includes('Description'));
+  if (head < 0) { toast('Fichier non reconnu : il faut un export Kopek récent (colonnes Description et ID)'); return; }
+  const iId = rows[head].indexOf('ID'); const iDesc = rows[head].indexOf('Description');
+  const changes = [];
+  for (const r of rows.slice(head + 1)) {
+    const id = (r[iId] || '').trim(); if (!id) continue;
+    const e = STATE.entries.find((x) => x.id === id); if (!e) continue;
+    const desc = (r[iDesc] || '').replace(/^'(?=[=+\-@])/, '').replace(/\s+/g, ' ').trim();
+    if (desc && desc !== (e.description || '')) changes.push({ e, desc });
+  }
+  if (!changes.length) { toast('Aucune description à modifier'); return; }
+  const preview = changes.slice(0, 5).map((c) => `• ${c.e.description || '(vide)'}\n  → ${c.desc}`).join('\n');
+  if (!confirm(`${changes.length} description(s) vont être remplacées :\n\n${preview}${changes.length > 5 ? '\n…' : ''}\n\nContinuer ?`)) return;
+  for (const { e, desc } of changes) {
+    upsertLocal(STATE.entries, { id: e.id, description: desc });
+    background(updateDoc(doc(db, COL_ENTRIES, e.id), { description: desc }), 'Mise à jour de la description impossible');
+  }
+  render();
+  toast(`${changes.length} description(s) mise(s) à jour`);
 }
 
 function renderExportLabel() {
@@ -1603,6 +1646,8 @@ function bindUi() {
   $('#entries-filter').addEventListener('change', (e) => { STATE.filter = e.target.value; render(); });
   $('#entries-search').addEventListener('input', (e) => { STATE.search = e.target.value; render(); });
   $('#btn-export').addEventListener('click', exportCsv);
+  $('#btn-import').addEventListener('click', () => $('#import-file').click());
+  $('#import-file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importDescriptions(f); });
   $('#btn-new-entry').addEventListener('click', () => openEntry());
   $('#fab-new-entry').addEventListener('click', () => openEntry());
   $('#btn-new-client').addEventListener('click', () => openClient());
