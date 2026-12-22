@@ -70,6 +70,8 @@
   .sync { @apply inline-flex items-center h-5 px-1.5 rounded text-[11px] font-medium; }
   .sync-ok { @apply bg-emerald-50 text-emerald-700; }
   .sync-wait { @apply bg-zinc-100 text-zinc-500; }
+  .pick { @apply h-4 w-4 rounded border-zinc-300 accent-blue-600 cursor-pointer; }
+  .pick-bar { @apply flex items-center justify-between gap-3 min-h-[3rem] px-4 sm:px-5 py-2 text-sm text-zinc-700 border-b border-zinc-200; }
   .sync-send { @apply h-6 px-2 bg-blue-50 text-blue-700 hover:bg-blue-100; }
   .sync-chosen { @apply h-6 px-2 bg-blue-600 text-white hover:bg-blue-700; }
   .sync-skip { @apply bg-amber-50 text-amber-800; }

@@ -81,6 +81,9 @@ clients ne sont jamais envoyés.
      `source: "kopek"`, `external_id` = identifiant Kopek : jamais de doublon) ;
   3. retire de Pilotage les prestations supprimées dans Kopek ;
   4. écrit le résultat sur chaque prestation.
+- Pour en envoyer plusieurs : cochez-les dans la liste, puis « Envoyer la sélection ».
+- « Tout envoyer » (Clients → Pilotage) choisit d'un coup les prestations prêtes
+  du mois affiché, après confirmation.
 - Seules les prestations choisies partent. Une prestation modifiée après le
   choix ou après l'envoi doit être envoyée à nouveau.
 - États : « Envoyer à Pilotage », « Envoi en cours… », « Pilotage ✓ »,

@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-22-01';
+} from './firebase-config.js?v=2026-12-22-02';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,9 +30,9 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-22-01';
+} from './billing.js?v=2026-12-22-02';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-22-01';
+import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-22-02';
 
 // =============================================================
 // Données
@@ -645,7 +645,12 @@ function renderEntries(summary, entries) {
     if (!days.has(k)) days.set(k, []);
     days.get(k).push(e);
   }
-  let html = '';
+  const sendable = new Set(sendableThisMonth().map((e) => e.id));
+  for (const id of [...PICKED]) if (!sendable.has(id)) PICKED.delete(id);
+  const visible = list.filter((e) => sendable.has(e.id)).map((e) => e.id);
+  let html = sendable.size ? `<div class="pick-bar">
+      <label class="flex items-center gap-2 py-1 cursor-pointer"><input type="checkbox" data-pick-all class="pick" ${visible.length ? '' : 'disabled'}><span data-pick-text></span></label>
+      <button class="btn btn-primary h-8 px-3 text-xs" data-send-picked></button></div>` : '';
   for (const [key, items] of days) {
     const min = items.reduce((s, e) => s + (isFlat(e) ? 0 : e.billedMinutes || 0), 0);
     const eur = items.reduce((s, e) => s + entryAmount(e), 0);
@@ -659,6 +664,7 @@ function renderEntries(summary, entries) {
       const meta = [esc(c ? c.name : 'Client supprimé'), proj ? esc(proj) : '', e.pilotage?.hourType ? HOUR_LABELS[e.pilotage.hourType] : '',
         flat ? 'Forfait' : `${FR(e.rate, 0)} €/h`].filter(Boolean).join(' · ');
       return `<div class="entry group" data-id="${esc(e.id)}" tabindex="0" role="button" aria-label="Modifier : ${esc(e.description)}">
+        ${sendable.has(e.id) ? `<label class="flex-none -m-2 p-2 cursor-pointer"><input type="checkbox" data-pick class="pick" ${PICKED.has(e.id) ? 'checked' : ''} aria-label="Sélectionner : ${esc(e.description)}"></label>` : ''}
         <span class="dot" style="background:${clientColor(c)}"></span>
         <div class="flex-1 min-w-0">
           <div class="truncate">${esc(e.description) || '<span class="text-zinc-400">Sans description</span>'}</div>
@@ -680,9 +686,33 @@ function renderEntries(summary, entries) {
     html += `<div class="px-4 sm:px-5 py-2.5 text-xs text-zinc-500 border-t border-zinc-100">Le temps facturé est arrondi au quart d'heure supérieur, par prestation ; le temps réel est indiqué à titre informatif.</div>`;
   }
   box.innerHTML = html;
+  const refreshPicks = () => {
+    if (!sendable.size) return;
+    const n = visible.filter((id) => PICKED.has(id)).length;
+    const all = $('[data-pick-all]', box);
+    all.checked = !!n && n === visible.length;
+    all.indeterminate = n > 0 && n < visible.length;
+    $('[data-pick-text]', box).textContent = PICKED.size
+      ? `${PICKED.size} sélectionnée${PICKED.size > 1 ? 's' : ''}` : `Tout sélectionner (${visible.length} à envoyer)`;
+    const go = $('[data-send-picked]', box);
+    go.classList.toggle('hidden', !PICKED.size);
+    go.disabled = SYNC.running;
+    go.textContent = SYNC.running ? 'Envoi en cours…' : `Envoyer la sélection (${PICKED.size})`;
+  };
+  refreshPicks();
+  $('[data-pick-all]', box)?.addEventListener('change', (ev) => {
+    for (const id of visible) { if (ev.target.checked) PICKED.add(id); else PICKED.delete(id); }
+    $$('.entry', box).forEach((row) => { const c = $('[data-pick]', row); if (c) c.checked = PICKED.has(row.dataset.id); });
+    refreshPicks();
+  });
+  $('[data-send-picked]', box)?.addEventListener('click', () => sendMany(() => sendableThisMonth().filter((e) => PICKED.has(e.id))));
   $$('.entry', box).forEach((row) => {
+    $('[data-pick]', row)?.addEventListener('change', (ev) => {
+      if (ev.target.checked) PICKED.add(row.dataset.id); else PICKED.delete(row.dataset.id);
+      refreshPicks();
+    });
     const e = STATE.entries.find((x) => x.id === row.dataset.id);
-    row.addEventListener('click', (ev) => { if (!ev.target.closest('button')) openEntry(e); });
+    row.addEventListener('click', (ev) => { if (!ev.target.closest('button, label')) openEntry(e); });
     row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target === row) openEntry(e); });
     $('[data-dup]', row).addEventListener('click', () => duplicateToday(e));
     $('[data-del]', row).addEventListener('click', () => deleteWithUndo(e));
@@ -940,21 +970,36 @@ function askToken(then, message = '') {
 const withToken = (fn) => (store(GH_TOKEN_KEY) ? fn() : askToken(fn));
 const syncNow = () => withToken(startSync);
 
-/** Écrit le choix, attend sa confirmation (la tâche lit la base), puis lance l'envoi. */
-async function markAndSync(e, data) {
-  const saved = updateDoc(doc(db, COL_ENTRIES, e.id), data);
+/** Écrit les choix [[id, champs], …], attend sa confirmation (la tâche lit la base), puis lance l'envoi. */
+async function markAndSync(marks) {
+  const saved = Promise.all(marks.map(([id, data]) => updateDoc(doc(db, COL_ENTRIES, id), data)));
   try {
     await Promise.race([saved, wait(15000).then(() => { throw Object.assign(new Error(), { code: 'unavailable' }); })]);
   } catch (ex) { saved.catch(() => {}); showError('Impossible de préparer l\'envoi', ex); return; }
   await startSync();
 }
-const sendOne = (e) => withToken(() => markAndSync(e, { pilotageSend: sendHash({ userId: STATE.user.uid, ...e }, e.id) }));
+const sendMark = (e) => [e.id, { pilotageSend: sendHash({ userId: STATE.user.uid, ...e }, e.id) }];
+const sendOne = (e) => withToken(() => markAndSync([sendMark(e)]));
+
+/** Prestations du mois affiché prêtes à envoyer, pas encore choisies. */
+const sendableThisMonth = () => monthEntries().filter((e) => { const st = syncStateOf(e); return st?.state === 'pending' && !st.chosen; });
+const shownMonth = () => new Date(STATE.year, STATE.month, 1).toLocaleDateString('fr-BE', { month: 'long', year: 'numeric' });
+const PICKED = new Set();   // prestations cochées dans la liste
+function sendMany(pick) {
+  withToken(() => {
+    const list = pick();
+    if (!list.length) return;
+    const min = list.reduce((s, e) => s + (e.billedMinutes || 0), 0);
+    if (!confirm(`Envoyer à Pilotage ${list.length} prestation${list.length > 1 ? 's' : ''} de ${shownMonth()}, soit ${DUR(min)} au total ?`)) return;
+    markAndSync(list.map(sendMark));
+  });
+}
 function unsendOne(e) {
   background(updateDoc(doc(db, COL_ENTRIES, e.id), { pilotageSend: null }), 'Impossible d\'annuler l\'envoi');
 }
 function retrySync(e) {
   const syncRequest = Date.now();
-  withToken(() => markAndSync(e, { syncRequest, pilotageSend: sendHash({ userId: STATE.user.uid, ...e, syncRequest }, e.id) }));
+  withToken(() => markAndSync([[e.id, { syncRequest, pilotageSend: sendHash({ userId: STATE.user.uid, ...e, syncRequest }, e.id) }]]));
 }
 
 /** Ce que la prochaine synchronisation fera partir, tous mois confondus. */
@@ -974,7 +1019,10 @@ function renderPilotagePanel() {
   if (!$('#pilotage-panel')) return;
   $('#pilotage-uid').textContent = STATE.user?.uid || '';
   $('#btn-pilotage-sync').disabled = SYNC.running;
-  $('#btn-pilotage-sync').textContent = SYNC.running ? 'En cours…' : 'Synchroniser';
+  $('#btn-pilotage-sync').textContent = SYNC.running ? 'En cours…' : pilotageQueue() ? 'Synchroniser' : 'Actualiser les projets';
+  const ready = sendableThisMonth().length;
+  $('#btn-send-all').classList.toggle('hidden', !ready || SYNC.running);
+  $('#btn-send-all').textContent = `Tout envoyer · ${shownMonth()} (${ready})`;
   const p = STATE.pilotage;
   const box = $('#pilotage-status');
   if (!p) {
@@ -1794,6 +1842,7 @@ function bindUi() {
   $('#f-hourtype').addEventListener('change', refreshForm);
   $('#f-exclude').addEventListener('change', refreshForm);
   $('#btn-pilotage-sync').addEventListener('click', syncNow);
+  $('#btn-send-all').addEventListener('click', () => sendMany(sendableThisMonth));
   $('#nessy-sync').addEventListener('click', syncNow);
   $('#btn-token').addEventListener('click', () => askToken(null));
   $('#token-form').addEventListener('submit', (ev) => {
