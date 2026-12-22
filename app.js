@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-16-02';
+} from './firebase-config.js?v=2026-12-22-01';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,9 +30,9 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-16-02';
+} from './billing.js?v=2026-12-22-01';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState } from './functions/pilotage-core.js?v=2026-12-16-02';
+import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-22-01';
 
 // =============================================================
 // Données
@@ -365,7 +365,7 @@ function removeClient(id) {
 }
 
 function saveEntry(id, data) {
-  if (!id) { data = { ...data }; delete data.sync; delete data.syncRequest; }
+  if (!id) { data = { ...data }; delete data.sync; delete data.syncRequest; delete data.pilotageSend; }
   const payload = { ...data, date: Timestamp.fromDate(data.date) };
   if (id) {
     background(updateDoc(doc(db, COL_ENTRIES, id), payload), 'Mise à jour de la prestation impossible');
@@ -378,7 +378,8 @@ function saveEntry(id, data) {
   STATE.entries.sort((a, b) => ms(a.date) - ms(b.date));
   render();
 }
-const sentToPilotage = (e) => !!(e && e.sync && e.sync.pilotageId);
+// Envoyée, ou choisie pour l'envoi (peut-être en train de partir) : à retirer de Pilotage si on la supprime.
+const sentToPilotage = (e) => !!(e && ((e.sync && e.sync.pilotageId) || e.pilotageSend));
 
 function restoreEntry(e) {
   const { id, ...data } = e;
@@ -516,10 +517,11 @@ function renderNessy(summary) {
   nf.textContent = ftxt.trim();
   nf.className = ftxt ? `text-sm mt-1 ${fn && !fn.reachDate ? 'text-amber-700' : 'text-zinc-700'}` : 'hidden';
 
-  const pc = STATE.pilotage ? pilotageCounts() : null;
-  const pend = pc ? pc.pending + pc.deletes : 0;
+  const pend = STATE.pilotage ? pilotageQueue() : 0;
   $('#nessy-sync').classList.toggle('hidden', !pend);
-  if (pend) $('#nessy-sync-text').textContent = `${pend} modification${pend > 1 ? 's' : ''} à envoyer à Pilotage`;
+  $('#nessy-sync').disabled = SYNC.running;
+  $('#nessy-sync-go').textContent = SYNC.running ? 'En cours…' : 'Synchroniser →';
+  if (pend) $('#nessy-sync-text').textContent = `${pend} envoi${pend > 1 ? 's' : ''} ou retrait${pend > 1 ? 's' : ''} prêt${pend > 1 ? 's' : ''} pour Pilotage`;
 
   const split = currentNessySplit();
   const accBox = $('#nessy-accounts');
@@ -684,8 +686,11 @@ function renderEntries(summary, entries) {
     row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target === row) openEntry(e); });
     $('[data-dup]', row).addEventListener('click', () => duplicateToday(e));
     $('[data-del]', row).addEventListener('click', () => deleteWithUndo(e));
+    $('[data-send]', row)?.addEventListener('click', () => sendOne(e));
+    $('[data-unsend]', row)?.addEventListener('click', () => unsendOne(e));
+    $('[data-sync]', row)?.addEventListener('click', syncNow);
     $('[data-retry]', row)?.addEventListener('click', () => {
-      if (!confirm(`Pilotage a refusé cette prestation :\n\n${e.sync?.message || ''}\n\nLa renvoyer au prochain « Synchroniser » ?`)) return;
+      if (!confirm(`Pilotage a refusé cette prestation :\n\n${e.sync?.message || ''}\n\nRéessayer maintenant ?`)) return;
       retrySync(e);
     });
   });
@@ -825,30 +830,136 @@ function pilotageFrom(value, hourType) {
     label: `${f.project.name}${f.mission ? ' › ' + f.mission.name : ''}`,
   };
 }
-const defaultHourType = (value) => {
-  if (!value) return store(LAST_HOURTYPE) || 'execution';
+/** Règle de Pilotage : « Socle » seulement sur un projet socle, jamais sur une mission. */
+function socleAllowed(value) {
+  if (!value) return true;
   const [kind, id] = value.split(':');
-  const f = kind === 'm' ? findProject(null, id) : findProject(id, null);
-  return f?.project.isSocle ? 'socle' : (store(LAST_HOURTYPE) || 'execution');
+  if (kind === 'm') return false;
+  // Si Pilotage ne signale aucun projet socle, on ne bloque pas : c'est lui qui tranchera.
+  return !STATE.pilotage.projects.some((p) => p.isSocle) || !!findProject(id, null)?.project.isSocle;
+}
+const defaultHourType = (value) => {
+  const [kind, id] = (value || '').split(':');
+  if (kind === 'p' && findProject(id, null)?.project.isSocle) return 'socle';
+  const last = store(LAST_HOURTYPE) || 'execution';
+  return last === 'socle' && !socleAllowed(value) ? 'execution' : last;
 };
+/** Grise « Socle » quand Pilotage le refuserait ; renvoie true si le choix a dû être changé. */
+function limitHourType(select, value) {
+  const ok = socleAllowed(value);
+  $('option[value="socle"]', select).disabled = !ok;
+  if (ok || select.value !== 'socle') return false;
+  select.value = 'execution';
+  return true;
+}
 
 /** Pastille de synchronisation d'une prestation Nessy (calculée sans réseau). */
-const PILOTAGE_WORKFLOW_URL = 'https://github.com/paperstrip/kopek/actions/workflows/pilotage-sync.yml';
 const syncStateOf = (e) => (STATE.pilotage ? localSyncState({ userId: STATE.user?.uid, ...e }, e.id) : null);
 
 function syncBadge(e) {
   const st = syncStateOf(e);
   if (!st) return '';
   if (st.state === 'ok') return '<span class="sync sync-ok" title="Synchronisée avec Pilotage">Pilotage ✓</span>';
-  if (st.state === 'pending') return `<span class="sync sync-wait" title="Partira au prochain « Synchroniser »">${st.changed ? 'Modifiée · à renvoyer' : 'À envoyer'}</span>`;
-  if (e.pilotageExclude) return `<span class="sync sync-skip" title="${esc(st.message)}">Hors Pilotage</span>`;
-  if (st.state === 'skipped') return `<span class="sync sync-skip" title="${esc(st.message)}">Non envoyée</span>`;
-  return `<button class="sync sync-err" data-retry title="${esc(st.message)} — toucher pour la renvoyer au prochain envoi">Pilotage : erreur</button>`;
+  if (st.state === 'error') return `<button class="sync sync-err" data-retry title="${esc(st.message)}">${st.removal ? 'Retrait refusé' : 'Pilotage : erreur'}</button>`;
+  if (st.state === 'pending') {
+    if (st.chosen && SYNC.running) return `<span class="sync sync-wait">${st.removal ? 'Retrait en cours…' : 'Envoi en cours…'}</span>`;
+    if (st.removal) return `<button class="sync sync-send" data-sync title="${esc(st.message)}">Retirer de Pilotage</button>`;
+    if (st.chosen) return '<button class="sync sync-chosen" data-sync title="Choisie, mais pas encore partie">Reprendre l\'envoi</button><button class="sync sync-wait ml-1" data-unsend>Annuler</button>';
+    return `<button class="sync sync-send" data-send>${st.changed ? 'Modifiée · renvoyer' : 'Envoyer à Pilotage'}</button>`;
+  }
+  return `<span class="sync sync-skip" title="${esc(st.message)}">${e.pilotageExclude ? 'Hors Pilotage' : 'Non envoyée'}</span>`;
 }
 
+// -------------------------------------------------------------
+// Envoi sans quitter Kopek : le navigateur demande à GitHub de lancer la tâche
+// « Synchroniser Pilotage », puis suit son déroulement. Le jeton GitHub ne sait
+// que lancer les tâches de ce dépôt ; il reste sur cet appareil.
+// -------------------------------------------------------------
+const GH_TOKEN_KEY = 'kopek_github_token';
+const GH_WORKFLOW = 'https://api.github.com/repos/paperstrip/kopek/actions/workflows/pilotage-sync.yml';
+const SYNC = { running: false, again: false, afterToken: null };
+const wait = (t) => new Promise((r) => setTimeout(r, t));
+
+async function github(path, init = {}) {
+  let res;
+  try {
+    res = await fetch(GH_WORKFLOW + path, {
+      ...init, cache: 'no-store',
+      headers: { Authorization: `Bearer ${store(GH_TOKEN_KEY)}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+    });
+  } catch { throw new Error('GitHub est injoignable : vérifiez le réseau, puis réessayez.'); }
+  if (res.ok) return res.status === 204 ? null : res.json().catch(() => null);
+  if ([401, 403, 404].includes(res.status)) {
+    const ex = new Error('GitHub refuse le jeton : il a expiré, ou n\'a pas le droit « Actions : Read and write » sur le dépôt kopek.');
+    ex.token = true;
+    throw ex;
+  }
+  throw new Error(`GitHub a répondu par une erreur (${res.status}). Réessayez dans quelques instants.`);
+}
+const latestRun = async () => (await github('/runs?event=workflow_dispatch&per_page=1'))?.workflow_runs?.[0] || null;
+
+/** Lance une synchronisation et attend sa fin. */
+async function runOnce() {
+  const before = (await latestRun())?.id || 0;
+  await github('/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { mode: 'Projets et prestations' } }) });
+  for (const end = Date.now() + 6 * 60e3; Date.now() < end;) {
+    await wait(4000);
+    // Une coupure pendant le suivi n'arrête pas la tâche : on continue à regarder.
+    const run = await latestRun().catch(() => null);
+    if (!run || run.id <= before || run.status !== 'completed') continue;
+    if (run.conclusion !== 'success') throw new Error('La synchronisation a échoué : Pilotage est peut-être injoignable. Réessayez dans quelques minutes.');
+    return;
+  }
+  throw new Error('La synchronisation prend plus de temps que prévu. Vérifiez l\'état des prestations dans quelques minutes.');
+}
+
+/** Synchronise ce qui a été choisi. Un clic pendant un envoi en déclenche un autre à la suite. */
+async function startSync() {
+  if (SYNC.running) { SYNC.again = true; return; }
+  SYNC.running = true;
+  render();
+  try {
+    do { SYNC.again = false; await runOnce(); } while (SYNC.again);
+    toast('Synchronisation terminée');
+  } catch (ex) {
+    if (ex.token) askToken(startSync, ex.message);
+    else showError('Envoi à Pilotage', { message: ex.message });
+  } finally {
+    SYNC.running = false; SYNC.again = false;
+    render();
+  }
+}
+
+function askToken(then, message = '') {
+  SYNC.afterToken = then;
+  $('#t-token').value = '';
+  $('#t-error').textContent = message;
+  $('#t-error').classList.toggle('hidden', !message);
+  openModal('#token-modal', '#t-token');
+}
+const withToken = (fn) => (store(GH_TOKEN_KEY) ? fn() : askToken(fn));
+const syncNow = () => withToken(startSync);
+
+/** Écrit le choix, attend sa confirmation (la tâche lit la base), puis lance l'envoi. */
+async function markAndSync(e, data) {
+  const saved = updateDoc(doc(db, COL_ENTRIES, e.id), data);
+  try {
+    await Promise.race([saved, wait(15000).then(() => { throw Object.assign(new Error(), { code: 'unavailable' }); })]);
+  } catch (ex) { saved.catch(() => {}); showError('Impossible de préparer l\'envoi', ex); return; }
+  await startSync();
+}
+const sendOne = (e) => withToken(() => markAndSync(e, { pilotageSend: sendHash({ userId: STATE.user.uid, ...e }, e.id) }));
+function unsendOne(e) {
+  background(updateDoc(doc(db, COL_ENTRIES, e.id), { pilotageSend: null }), 'Impossible d\'annuler l\'envoi');
+}
 function retrySync(e) {
-  background(updateDoc(doc(db, COL_ENTRIES, e.id), { syncRequest: Date.now() }), 'Impossible de marquer la prestation');
-  toast('Marquée à renvoyer au prochain « Synchroniser »');
+  const syncRequest = Date.now();
+  withToken(() => markAndSync(e, { syncRequest, pilotageSend: sendHash({ userId: STATE.user.uid, ...e, syncRequest }, e.id) }));
+}
+
+/** Ce que la prochaine synchronisation fera partir, tous mois confondus. */
+function pilotageQueue() {
+  return STATE.entries.filter((e) => syncStateOf(e)?.chosen).length + STATE.pendingDeletes.length;
 }
 
 /** Résumé pour le mois affiché : combien de prestations Nessy attendent un envoi. */
@@ -862,6 +973,8 @@ function pilotageCounts() {
 function renderPilotagePanel() {
   if (!$('#pilotage-panel')) return;
   $('#pilotage-uid').textContent = STATE.user?.uid || '';
+  $('#btn-pilotage-sync').disabled = SYNC.running;
+  $('#btn-pilotage-sync').textContent = SYNC.running ? 'En cours…' : 'Synchroniser';
   const p = STATE.pilotage;
   const box = $('#pilotage-status');
   if (!p) {
@@ -875,7 +988,7 @@ function renderPilotagePanel() {
       <div class="stat"><dt>Connecté</dt><dd class="truncate">${esc(who || 'Oui')}</dd></div>
       <div class="stat"><dt>Projets</dt><dd>${p.projects.length}</dd></div>
       <div class="stat"><dt>Ce mois · envoyées</dt><dd>${c.ok} / ${c.total}</dd></div>
-      <div class="stat"><dt>À envoyer</dt><dd class="${c.pending + c.deletes ? 'text-blue-700' : ''}">${c.pending + c.deletes}</dd></div>
+      <div class="stat"><dt>Prêtes à partir</dt><dd class="${pilotageQueue() ? 'text-blue-700' : ''}">${pilotageQueue()}</dd></div>
     </div>
     <p class="text-xs text-zinc-500 mt-2">Dernière synchronisation : ${esc(fmt(last?.at))}${last ? ` · ${last.sent || 0} envoyée(s), ${last.deleted || 0} retirée(s), ${last.errors || 0} erreur(s)` : ''} · projets lus le ${esc(fmt(p.refreshedAt))}.</p>
     ${c.error ? `<p class="text-xs text-red-700 mt-1">${c.error} prestation(s) refusée(s) par Pilotage ce mois : touchez leur pastille rouge pour voir le motif et les renvoyer.</p>` : ''}
@@ -945,12 +1058,14 @@ function refreshFormPilotage() {
   const ready = pilotageReady();
   const excluded = $('#f-exclude').checked;
   $('#f-project').parentElement.parentElement.classList.toggle('hidden', !ready || excluded);
+  if (ready) limitHourType($('#f-hourtype'), $('#f-project').value);
+  const noSocle = ready && !socleAllowed($('#f-project').value);
   const pil = ready ? pilotageFrom($('#f-project').value, $('#f-hourtype').value) : null;
   $('#f-pilotage-hint').textContent = excluded
     ? 'Comptée et facturée dans Kopek, mais jamais envoyée à Pilotage (retirée de Pilotage si elle y était déjà).'
     : !ready
     ? 'Pilotage n\'est pas encore connecté : la prestation reste dans Kopek (voir Clients → Pilotage).'
-    : pil ? `Compte de facturation : ${accountLabel(pil.account)} · envoyée à Pilotage en ${DUR(billedMinutes(parseDuration($('#f-duration').value)) || 0)} (temps facturé).`
+    : pil ? `Compte de facturation : ${accountLabel(pil.account)} · envoyée à Pilotage en ${DUR(billedMinutes(parseDuration($('#f-duration').value)) || 0)} (temps facturé).${noSocle ? ' « Socle » n\'est possible que sur un projet socle, sans mission.' : ''}`
       : 'Le projet détermine le compte de facturation.';
 }
 
@@ -1096,6 +1211,7 @@ function populateQuick(force = false) {
       if ($('#q-project').value !== cur) $('#q-project').value = '';
       if (!QUICK.hourTouched) $('#q-hourtype').value = defaultHourType($('#q-project').value);
     }
+    limitHourType($('#q-hourtype'), $('#q-project').value);
     const pil = pilotageFrom($('#q-project').value, $('#q-hourtype').value);
     $('#q-account').textContent = pil ? `→ ${accountLabel(pil.account)}` : '';
   }
@@ -1677,6 +1793,24 @@ function bindUi() {
   });
   $('#f-hourtype').addEventListener('change', refreshForm);
   $('#f-exclude').addEventListener('change', refreshForm);
+  $('#btn-pilotage-sync').addEventListener('click', syncNow);
+  $('#nessy-sync').addEventListener('click', syncNow);
+  $('#btn-token').addEventListener('click', () => askToken(null));
+  $('#token-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const token = $('#t-token').value.trim();
+    if (!/^(github_pat_|ghp_)\w+$/.test(token)) {
+      $('#t-error').textContent = 'Collez le jeton complet : il commence par « github_pat_ ».';
+      $('#t-error').classList.remove('hidden');
+      return;
+    }
+    store(GH_TOKEN_KEY, token);
+    $('#t-token').value = '';
+    const then = SYNC.afterToken;
+    SYNC.afterToken = null;
+    closeModals();
+    if (then) then(); else toast('Jeton enregistré sur cet appareil');
+  });
   $('#pilotage-uid-copy').addEventListener('click', (e) => copyText(STATE.user?.uid || '', e.currentTarget));
   $('#f-price').addEventListener('input', () => { FORM.priceTouched = true; refreshForm(); });
   $$('#f-duration-chips .chip').forEach((b) => b.addEventListener('click', () => {

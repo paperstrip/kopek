@@ -41,6 +41,7 @@ export function toPayload(entry, entryId) {
   if (!project && !mission) return { skip: 'Choisissez un projet Pilotage.' };
   const hourType = entry.pilotage?.hourType;
   if (!HOUR_TYPES.includes(hourType)) return { skip: 'Choisissez un type d\'heure (socle, exécution, analyse).' };
+  if (hourType === 'socle' && mission) return { skip: 'Le type « Socle » n\'est possible que sur un projet socle, sans mission : choisissez Exécution ou Analyse.' };
   const work_date = brusselsDate(entry.date);
   if (!work_date) return { skip: 'Date invalide.' };
   const minutes = Math.round(entry.billedMinutes || 0);
@@ -132,7 +133,14 @@ export async function syncEntry({ before, after, entryId, ctx, now = new Date() 
   const built = toPayload(after, entryId);
   if (built.skip) {
     // Une ligne déjà envoyée qui devient non envoyable (projet retiré, forfait) : on la retire.
-    if (prevId) await callPilotage(ctx, 'DELETE', `/time-entries/${encodeURIComponent(prevId)}`);
+    // Si Pilotage refuse, on garde l'identifiant et l'erreur : nouvel essai à la prochaine synchronisation.
+    if (prevId) {
+      const d = await callPilotage(ctx, 'DELETE', `/time-entries/${encodeURIComponent(prevId)}`);
+      if (!d.ok && d.status !== 404) {
+        const message = `Retrait refusé par Pilotage : ${d.error.message}`;
+        return { sync: { state: 'error', message, pilotageId: prevId, at: now, retryable: TRANSIENT.has(d.status) } };
+      }
+    }
     const sync = { state: 'skipped', message: built.skip, at: now };
     if (after.sync?.state === 'skipped' && after.sync?.message === built.skip && !prevId) return { sync: undefined };
     return { sync };
@@ -216,19 +224,34 @@ export function describeShape(v, depth = 0) {
 // =============================================================
 
 /**
+ * Empreinte de ce qui partirait chez Pilotage (null si non envoyable). Le bouton
+ * « Envoyer » de Kopek la range dans `pilotageSend` : le choix porte sur ce
+ * contenu précis, une modification ultérieure demande un nouveau choix.
+ */
+export function sendHash(entry, entryId) {
+  const built = toPayload(entry, entryId);
+  return built.skip ? null : fingerprint({ ...built.payload, retry: entry.syncRequest || 0 });
+}
+
+/**
  * État d'une prestation vu depuis Kopek, sans appel réseau : null (pas Nessy),
- * ou { state: 'ok' | 'pending' | 'skipped' | 'error', message?, changed? }.
- * « pending » = jamais envoyée, ou modifiée depuis le dernier envoi.
+ * ou { state: 'ok' | 'pending' | 'skipped' | 'error', message?, changed?, chosen?, removal? }.
+ * « pending » = jamais envoyée, ou modifiée depuis le dernier envoi ;
+ * `chosen` = choisie avec « Envoyer », partira à la prochaine synchronisation.
  */
 export function localSyncState(entry, entryId) {
-  if (!isNessyEntry(entry)) return null;
+  // Déjà chez Pilotage mais plus envoyable (autre client, exclue, sans projet…) : à retirer.
+  const removal = (why) => (entry.sync?.state === 'error'
+    ? { state: 'error', message: entry.sync.message || '', retryable: !!entry.sync.retryable, removal: true }
+    : { state: 'pending', message: why, removal: true, chosen: true });
+  if (!isNessyEntry(entry)) return entry.sync?.pilotageId ? removal('Cette prestation n\'est plus pour Nessy.') : null;
   const built = toPayload(entry, entryId);
-  if (built.skip) return { state: 'skipped', message: built.skip };
-  const hash = fingerprint({ ...built.payload, retry: entry.syncRequest || 0 });
+  if (built.skip) return entry.sync?.pilotageId ? removal(built.skip) : { state: 'skipped', message: built.skip };
+  const hash = sendHash(entry, entryId);
   if (entry.sync?.hash === hash) {
     return entry.sync.state === 'ok' ? { state: 'ok' } : { state: 'error', message: entry.sync.message || '', retryable: !!entry.sync.retryable };
   }
-  return { state: 'pending', changed: !!entry.sync?.pilotageId };
+  return { state: 'pending', changed: !!entry.sync?.pilotageId, chosen: entry.pilotageSend === hash };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -237,12 +260,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * Passe en revue toutes les prestations d'un utilisateur et renvoie les
  * écritures Firestore à faire. N'écrit rien elle-même.
  * - prestation marquée `deleted` : retirée de Pilotage, puis effacée de Kopek ;
- * - prestation Nessy nouvelle ou modifiée : envoyée ;
+ * - prestation Nessy nouvelle ou modifiée : envoyée si elle a été choisie dans
+ *   Kopek (bouton « Envoyer »), sinon laissée en attente ;
+ * - prestation déjà envoyée qui n'est plus envoyable : retirée ;
  * - prestation qui n'est plus Nessy mais avait été envoyée : retirée.
  */
 export async function syncAll({ entries, ctx, ownerUid, now = new Date(), pause = 0 }) {
   const ops = [];
-  const stats = { sent: 0, deleted: 0, skipped: 0, errors: 0, unchanged: 0, messages: [] };
+  const stats = { sent: 0, deleted: 0, skipped: 0, errors: 0, unchanged: 0, waiting: 0, messages: [] };
   for (const e of entries) {
     if (e.userId !== ownerUid) continue;
     if (e.deleted) {
@@ -258,6 +283,8 @@ export async function syncAll({ entries, ctx, ownerUid, now = new Date(), pause 
       continue;
     }
     if (!isNessyEntry(e) && !e.sync) continue;
+    const local = localSyncState(e, e.id);
+    if (local?.state === 'pending' && !local.chosen) { stats.waiting++; continue; }
     const r = await syncEntry({ before: null, after: e, entryId: e.id, ctx, now });
     if (r.sync === undefined) { stats.unchanged++; continue; }
     ops.push({ id: e.id, op: 'update', data: { sync: r.sync } });

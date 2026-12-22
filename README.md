@@ -73,18 +73,24 @@ clients ne sont jamais envoyés.
 - Pour Nessy, chaque prestation porte un **projet** (ou une mission) Pilotage
   et un **type d'heure** (socle, exécution, analyse). Le projet détermine le
   **compte de facturation** (Clevermint ou Wecocoon).
-- **L'envoi est manuel.** Rien ne part tant que vous ne lancez pas la tâche
-  GitHub « Synchroniser Pilotage » (bouton « Synchroniser… » dans Kopek, puis
-  « Run workflow »). Elle tourne sur les serveurs de GitHub, avec la clé
-  gardée dans les secrets du dépôt :
+- **L'envoi est manuel, prestation par prestation.** « Envoyer à Pilotage » sur
+  une prestation lance, sans quitter Kopek, la tâche GitHub « Synchroniser
+  Pilotage » (environ une minute), avec la clé gardée dans les secrets du dépôt :
   1. relit les projets, missions et clients de Pilotage (menus de Kopek) ;
-  2. envoie les prestations Nessy nouvelles ou modifiées (temps **facturé**,
+  2. envoie les prestations Nessy **choisies** avec « Envoyer à Pilotage » (temps **facturé**,
      `source: "kopek"`, `external_id` = identifiant Kopek : jamais de doublon) ;
   3. retire de Pilotage les prestations supprimées dans Kopek ;
   4. écrit le résultat sur chaque prestation.
-- Chaque prestation Nessy affiche son état : « À envoyer », « Modifiée · à
-  renvoyer », « Pilotage ✓ », « Non envoyée » (sans projet, forfait) ou
-  « Pilotage : erreur » (motif au survol ; toucher pour la renvoyer).
+- Seules les prestations choisies partent. Une prestation modifiée après le
+  choix ou après l'envoi doit être envoyée à nouveau.
+- États : « Envoyer à Pilotage », « Envoi en cours… », « Pilotage ✓ »,
+  « Modifiée · renvoyer », « Retirer de Pilotage » (déjà envoyée, mais exclue,
+  passée au forfait ou sans projet), « Non envoyée », « Pilotage : erreur » ou
+  « Retrait refusé » (toucher pour lire le motif et réessayer).
+- **Jeton d'envoi** : au premier envoi sur chaque appareil, Kopek demande un
+  jeton GitHub limité au dépôt kopek, droit « Actions : Read and write ». Il
+  reste dans le navigateur ; pour le couper, supprimez-le dans GitHub →
+  Settings → Developer settings → Fine-grained tokens.
 - Supprimer une prestation déjà envoyée la cache tout de suite ; elle est
   retirée de Pilotage puis effacée au prochain envoi (« Annuler » reste possible
   d'ici là).
@@ -112,14 +118,14 @@ Pas d'ordinateur ni de forfait payant nécessaires.
    - `PILOTAGE_OWNER_UID` : l'identifiant Kopek.
    Supprimez ensuite le fichier `.json` du téléphone : il donne un accès complet
    à la base.
-5. **Première synchronisation** : Kopek → Clients → Pilotage → « Synchroniser… »
-   (ou github.com → Actions → « Synchroniser Pilotage ») → « Run workflow ».
+5. **Première synchronisation** : github.com → dépôt → Actions →
+   « Synchroniser Pilotage » → « Run workflow ».
    Choisissez « Projets seulement » la première fois pour charger les projets,
-   complétez le projet des prestations Nessy déjà encodées, puis relancez avec
-   « Projets et prestations ».
+   complétez le projet des prestations Nessy déjà encodées, puis touchez
+   « Envoyer à Pilotage » sur celles à envoyer.
 
-Le résultat de chaque lancement s'affiche dans GitHub (résumé de la tâche) et
-dans Kopek (Clients → Pilotage).
+Le résultat s'affiche dans Kopek. Le dépôt étant public, le résumé GitHub ne
+contient que des nombres, jamais de description.
 
 Changer de clé : remplacez le secret `PILOTAGE_KEY` dans GitHub, puis révoquez
 l'ancienne dans Pilotage.
@@ -130,8 +136,8 @@ l'ancienne dans Pilotage.
 |---|---|
 | `.github/workflows/pilotage-sync.yml` | Tâche manuelle « Synchroniser Pilotage » |
 | `functions/sync-job.js` | Script lancé par la tâche |
-| `functions/pilotage-core.js` | Règles de synchronisation (pures, testées ; aussi chargées par Kopek pour afficher « À envoyer ») |
-| `functions/index.js` | Variante **automatique** (Firebase Functions, forfait Blaze) — non installée, gardée pour plus tard |
+| `functions/pilotage-core.js` | Règles de synchronisation (pures, testées ; aussi chargées par Kopek pour afficher l'état d'envoi) |
+| `functions/index.js` | Variante **automatique** (Firebase Functions, forfait Blaze) — non installée, gardée pour plus tard ; elle enverrait tout, sans le choix par prestation |
 
 ### Tests
 

@@ -64,8 +64,8 @@ if (/projets seulement/i.test(SYNC_MODE)) {
     }
     await batch.commit();
   }
-  say(`Envoyées : ${stats.sent} · retirées : ${stats.deleted} · non envoyées : ${stats.skipped} · inchangées : ${stats.unchanged} · erreurs : ${stats.errors}`);
-  for (const m of stats.messages) say(`- ${m}`);
+  say(`Envoyées : ${stats.sent} · retirées : ${stats.deleted} · en attente de votre choix : ${stats.waiting} · non envoyables : ${stats.skipped} · inchangées : ${stats.unchanged} · erreurs : ${stats.errors}`);
+  // Le dépôt est public, ses journaux aussi : le détail (descriptions, motifs) reste dans Kopek.
   await ref.set({ lastSync: { at: FieldValue.serverTimestamp(), ...stats, messages: stats.messages.slice(0, 20) } }, { merge: true });
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Synchronisation Pilotage\n\n${summary.join('\n\n')}\n`);
   if (stats.errors) console.log(`::warning::${stats.errors} prestation(s) refusée(s) par Pilotage — détail dans Kopek.`);

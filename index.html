@@ -9,7 +9,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-16-02';
+  window.KOPEK_VERSION = '2026-12-22-01';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -29,7 +29,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-16-02">
+<link rel="stylesheet" href="./styles.css?v=2026-12-22-01">
 </head>
 <body class="min-h-screen bg-zinc-50 text-zinc-900 font-sans antialiased">
 
@@ -197,9 +197,9 @@
             <div class="stat"><dt>Au-delà</dt><dd id="nessy-surplus"></dd></div>
             <div class="stat"><dt>Forfaits</dt><dd id="nessy-flat"></dd></div>
           </dl>
-          <a id="nessy-sync" class="hidden mt-3 flex items-center justify-between gap-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800 hover:bg-blue-100" href="https://github.com/paperstrip/kopek/actions/workflows/pilotage-sync.yml" target="_blank" rel="noopener">
-            <span id="nessy-sync-text"></span><span class="font-medium whitespace-nowrap">Synchroniser →</span>
-          </a>
+          <button type="button" id="nessy-sync" class="hidden mt-3 w-full text-left flex items-center justify-between gap-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800 hover:bg-blue-100">
+            <span id="nessy-sync-text"></span><span id="nessy-sync-go" class="font-medium whitespace-nowrap">Synchroniser →</span>
+          </button>
           <div id="nessy-accounts" class="hidden mt-3 rounded-lg border border-zinc-200 divide-y divide-zinc-100 text-sm"></div>
           <details class="mt-3 text-xs text-zinc-500">
             <summary class="cursor-pointer select-none hover:text-zinc-800">Règles du contrat</summary>
@@ -238,9 +238,9 @@
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 class="font-semibold">Pilotage (Nessy)</h2>
-          <p class="text-sm text-zinc-500">Les prestations Nessy partent vers l'outil de suivi de Nessy quand vous lancez la synchronisation (GitHub → « Run workflow »). Rien n'est envoyé automatiquement.</p>
+          <p class="text-sm text-zinc-500">Touchez « Envoyer à Pilotage » sur une prestation Nessy : elle seule part. « Synchroniser » relit les projets et termine les envois ou retraits en attente.</p>
         </div>
-        <a id="btn-pilotage-sync" class="btn btn-primary" href="https://github.com/paperstrip/kopek/actions/workflows/pilotage-sync.yml" target="_blank" rel="noopener">Synchroniser…</a>
+        <div class="flex gap-2"><button id="btn-token" class="btn btn-ghost">Jeton d'envoi</button><button id="btn-pilotage-sync" class="btn btn-primary">Synchroniser</button></div>
       </div>
       <div id="pilotage-status" class="mt-4 text-sm"></div>
       <div id="pilotage-log" class="mt-4"></div>
@@ -253,6 +253,32 @@
 
   <!-- Bouton flottant mobile -->
   <button id="fab-new-entry" class="sm:hidden fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 btn btn-primary shadow-lg h-12 px-5 rounded-full"><span data-icon="plus"></span>Prestation</button>
+</div>
+
+<!-- ================= FENÊTRE · JETON D'ENVOI ================= -->
+<div id="token-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="token-title">
+  <div class="modal-backdrop" data-close></div>
+  <form id="token-form" class="modal-panel" novalidate>
+    <div class="modal-head">
+      <h3 id="token-title" class="font-semibold">Autoriser l'envoi depuis Kopek</h3>
+      <button type="button" class="btn-icon" data-close aria-label="Fermer"><span data-icon="x"></span></button>
+    </div>
+    <div class="modal-body space-y-4 text-sm">
+      <p>À faire une fois par appareil. Ce jeton permet seulement à Kopek de lancer les tâches du dépôt kopek.</p>
+      <ol class="list-decimal pl-5 space-y-1.5">
+        <li><a class="text-blue-700 underline" href="https://github.com/settings/personal-access-tokens/new?name=Kopek&amp;description=Lancer+la+synchronisation+Pilotage&amp;target_name=paperstrip&amp;expires_in=366&amp;actions=write" target="_blank" rel="noopener">Créer le jeton sur GitHub</a> (formulaire prérempli).</li>
+        <li>« Repository access » : « Only select repositories », puis <strong>kopek</strong>.</li>
+        <li>« Permissions » : <strong>Actions</strong> en « Read and write », rien d'autre à ajouter.</li>
+        <li>« Generate token », copiez-le et collez-le ici.</li>
+      </ol>
+      <div>
+        <label for="t-token" class="field-label">Jeton GitHub</label>
+        <input id="t-token" type="password" class="field" autocomplete="off" placeholder="github_pat_…">
+      </div>
+      <p id="t-error" class="hidden notice notice-danger"></p>
+      <button type="submit" class="btn btn-primary w-full">Enregistrer</button>
+    </div>
+  </form>
 </div>
 
 <!-- ================= FENÊTRE · PRESTATION ================= -->
@@ -448,7 +474,7 @@
 
 <div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-16-02"></script>
-<script type="module" src="./app.js?v=2026-12-16-02"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-22-01"></script>
+<script type="module" src="./app.js?v=2026-12-22-01"></script>
 </body>
 </html>

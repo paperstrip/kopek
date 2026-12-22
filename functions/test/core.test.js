@@ -109,7 +109,9 @@ test('référentiel : formes tolérées', () => {
   assert.equal(q[0].missions[0].id, 2);
 });
 
-import { syncAll, localSyncState } from '../pilotage-core.js';
+import { syncAll, localSyncState, sendHash } from '../pilotage-core.js';
+
+const chosen = (e) => ({ ...e, pilotageSend: sendHash(e, e.id) });
 
 test('état local : à envoyer, puis ok, puis modifiée', async () => {
   const f = fakePilotage();
@@ -126,7 +128,8 @@ test('état local : à envoyer, puis ok, puis modifiée', async () => {
 test('lot : envoie, retire les supprimées, ignore les autres comptes et clients', async () => {
   const f = fakePilotage((c) => (c.method === 'DELETE' ? { status: 200, body: {} } : { status: 201, body: { data: { id: 600 } } }));
   const entries = [
-    { id: 'n1', ...entry() },                                                    // nouvelle → POST
+    chosen({ id: 'n1', ...entry() }),                                            // choisie → POST
+    { id: 'n4', ...entry() },                                                    // non choisie → rien
     { id: 'n2', ...entry({ deleted: true, sync: { state: 'ok', pilotageId: 42 } }) }, // supprimée → DELETE + effacée
     { id: 'n3', ...entry({ deleted: true }) },                                   // supprimée jamais envoyée → effacée sans appel
     { id: 'x1', ...entry({ clientId: 'atelier' }) },                             // autre client → rien
@@ -135,7 +138,7 @@ test('lot : envoie, retire les supprimées, ignore les autres comptes et clients
   const { ops, stats } = await syncAll({ entries, ctx: f.ctx, ownerUid: 'u1' });
   assert.deepEqual(f.calls.map((c) => `${c.method} ${c.path}`), ['POST /time-entries', 'DELETE /time-entries/42']);
   assert.deepEqual(ops.map((o) => `${o.op}:${o.id}`), ['update:n1', 'delete:n2', 'delete:n3']);
-  assert.equal(stats.sent, 1); assert.equal(stats.deleted, 1);
+  assert.equal(stats.sent, 1); assert.equal(stats.deleted, 1); assert.equal(stats.waiting, 1);
   // Deuxième passage avec les statuts écrits : plus rien à faire.
   const again = await syncAll({ entries: [{ id: 'n1', ...entry({ sync: ops[0].data.sync }) }], ctx: f.ctx, ownerUid: 'u1' });
   assert.equal(again.ops.length, 0); assert.equal(f.calls.length, 2);
@@ -181,4 +184,57 @@ test('prestation exclue manuellement : jamais envoyée, retirée si déjà envoy
   const r = await syncEntry({ after: { ...e, sync: { state: 'ok', pilotageId: 9 } }, entryId: 'x', ctx });
   assert.equal(r.sync.state, 'skipped');
   assert.deepEqual(calls, ['DELETE']);
+});
+
+test('cas par cas : seul le contenu choisi part, une modification redemande un choix', async () => {
+  const f = fakePilotage();
+  const run = (e) => syncAll({ entries: [e], ctx: f.ctx, ownerUid: 'u1' });
+  const e = chosen({ id: 'c1', ...entry() });
+  assert.equal(localSyncState(e, 'c1').chosen, true);
+  await run({ ...e, billedMinutes: 120 });                 // modifiée après le choix
+  await run({ ...e, id: 'c2' });                           // copie : le choix ne suit pas
+  await run({ ...e, pilotageSend: null });                 // choix annulé
+  assert.equal(f.calls.length, 0);
+  const { ops } = await run(e);
+  assert.equal(f.calls.length, 1);
+  const sent = { ...e, sync: ops[0].data.sync };
+  await run(sent);                                         // déjà envoyée
+  await run({ ...sent, billedMinutes: 120 });              // modifiée après l'envoi, pas rechoisie
+  assert.equal(f.calls.length, 1);
+  await run(chosen({ ...sent, billedMinutes: 120 }));
+  assert.equal(f.calls.length, 2);
+});
+
+test('cas par cas : une prestation refusée repart seulement si on la renvoie', async () => {
+  const f = fakePilotage(() => ({ status: 422, body: { error: { message: 'Refus.' } } }));
+  const run = (e) => syncAll({ entries: [e], ctx: f.ctx, ownerUid: 'u1' });
+  const e = chosen({ id: 'c1', ...entry() });
+  const { ops } = await run(e);
+  const refused = { ...e, sync: ops[0].data.sync };
+  await run(refused);
+  assert.equal(f.calls.length, 1);
+  await run(chosen({ ...refused, syncRequest: 5 }));
+  assert.equal(f.calls.length, 2);
+});
+
+test('retrait refusé : identifiant et erreur conservés, puis nouvel essai', async () => {
+  let status = 503;
+  const f = fakePilotage(() => ({ status, body: { error: { message: 'Indisponible.' } } }));
+  const run = (e) => syncAll({ entries: [e], ctx: f.ctx, ownerUid: 'u1' });
+  const e = { id: 'r1', ...entry({ pilotageExclude: true, sync: { state: 'ok', pilotageId: 42 } }) };
+  assert.equal(localSyncState(e, 'r1').removal, true);
+  const first = await run(e);
+  const failed = { ...e, sync: first.ops[0].data.sync };
+  assert.equal(failed.sync.state, 'error'); assert.equal(failed.sync.pilotageId, 42); assert.equal(first.stats.errors, 1);
+  assert.match(localSyncState(failed, 'r1').message, /Retrait refusé.*Indisponible/);
+  status = 200;
+  const second = await run(failed);
+  assert.equal(second.ops[0].data.sync.state, 'skipped'); assert.equal(second.ops[0].data.sync.pilotageId, undefined);
+  assert.deepEqual(f.calls.map((c) => `${c.method} ${c.path}`), ['DELETE /time-entries/42', 'DELETE /time-entries/42']);
+  assert.equal(localSyncState({ ...e, clientId: 'autre' }, 'r1').removal, true);
+});
+
+test('type socle refusé sur une mission, accepté sur un projet', () => {
+  assert.match(toPayload(entry({ pilotage: { projectId: 12, missionId: 3, hourType: 'socle' } }), 'a').skip, /projet socle/);
+  assert.equal(toPayload(entry({ pilotage: { projectId: 12, missionId: 3, hourType: 'execution' } }), 'a').payload.mission_id, 3);
 });
