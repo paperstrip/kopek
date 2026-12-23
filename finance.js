@@ -30,7 +30,7 @@ export const DEFAULT_PROFILE = {
   revenue: null,              // chiffre d'affaires HTVA annuel ; null = estimé depuis Kopek
   otherIncome: 0,             // autres revenus imposables annuels (salaire…)
   children: 0,
-  communal: 7,                // additionnels communaux, en %
+  communal: 8,                // additionnels communaux, en %
   socialFee: 4,               // frais de gestion de la caisse, en % des cotisations
   carPro: null,               // part pro estimée de la voiture (%), sans relevé de compteur
   carDeduct: 50,              // part déductible fiscalement de la voiture (%), selon CO2
@@ -95,8 +95,9 @@ export function expenseMonthly(x, profile, carPct) {
   return { paid, vatBack, deductible };
 }
 export function monthlyExpenses(expenses, profile, carPct) {
-  const t = { paid: 0, vatBack: 0, deductible: 0 };
-  for (const x of expenses) { const m = expenseMonthly(x, profile, carPct); t.paid += m.paid; t.vatBack += m.vatBack; t.deductible += m.deductible; }
+  // Un frais au moins en partie professionnel est payé depuis le compte pro.
+  const t = { paid: 0, vatBack: 0, deductible: 0, pro: 0, priv: 0 };
+  for (const x of expenses) { const m = expenseMonthly(x, profile, carPct); t.paid += m.paid; t.vatBack += m.vatBack; t.deductible += m.deductible; t[x.car || Number(x.pro) > 0 ? 'pro' : 'priv'] += m.paid; }
   return t;
 }
 
@@ -117,14 +118,46 @@ export function yearEstimate({ revenue, deductible, profile, scale }) {
   return { revenue, profit, net, social, tax };
 }
 
-/** Répartit un versement TVAC. `year` vient de yearEstimate. */
-export function splitReceipt(amount, vatRate, year) {
+/**
+ * Répartit un versement TVAC entre les comptes. `year` vient de yearEstimate.
+ * - `prior` { excl, social, tax } : versements déjà répartis cette année. La part
+ *   est calculée sur le cumul, donc chaque versement rattrape les écarts laissés
+ *   par une estimation antérieure trop haute ou trop basse.
+ * - `month` { vatBack, fees } : TVA récupérable et frais pro du mois, pas encore
+ *   couverts par un versement précédent.
+ */
+export function splitReceipt(amount, vatRate, year, { prior = {}, month = {} } = {}) {
   const total = r2(Number(amount) || 0);
   const excl = r2(total / (1 + (Number(vatRate) || 0) / 100));
-  const vat = r2(total - excl);
-  const share = year.revenue > 0 ? excl / year.revenue : 0;
+  const vatDue = r2(total - excl);
+  const vatBack = r2(clamp(month.vatBack || 0, 0, vatDue));
+  const share = year.revenue > 0 ? ((prior.excl || 0) + excl) / year.revenue : 0;
   // Jamais plus que le versement lui-même (année à très faible chiffre d'affaires).
-  const social = r2(Math.min(excl, share * year.social));
-  const tax = r2(Math.min(excl - social, share * year.tax));
-  return { total, excl, vat, social, tax, left: r2(total - vat - social - tax) };
+  const social = r2(clamp(share * year.social - (prior.social || 0), 0, excl));
+  const tax = r2(clamp(share * year.tax - (prior.tax || 0), 0, excl - social));
+  const vat = r2(vatDue - vatBack);
+  const left = r2(total - vat - social - tax);
+  const fees = r2(clamp(month.fees || 0, 0, left));
+  return { total, excl, vat, vatBack, social, tax, left, fees, priv: r2(left - fees) };
+}
+
+/**
+ * Projection du mois, facture par facture. invoices : [{ excl, vatRate, … }].
+ * Frais pro au prorata du montant HTVA, TVA récupérable au prorata de la TVA facturée.
+ */
+export function planMonth(invoices, year, costs) {
+  const sum = invoices.reduce((s, x) => s + x.excl, 0);
+  const due = (x) => x.excl * (Number(x.vatRate) || 0) / 100;
+  const sumVat = invoices.reduce((s, x) => s + due(x), 0);
+  const rows = invoices.map((x) => {
+    const w = sum > 0 ? x.excl / sum : 0;
+    const vatDue = due(x);
+    const share = year.revenue > 0 ? x.excl / year.revenue : 0;
+    const social = Math.min(x.excl, share * year.social), tax = Math.min(x.excl - social, share * year.tax);
+    const vat = vatDue - costs.vatBack * (sumVat > 0 ? vatDue / sumVat : w), fees = costs.pro * w;
+    return { ...x, total: x.excl + vatDue, vat, social, tax, fees, priv: x.excl + vatDue - vat - social - tax - fees };
+  });
+  const totals = { excl: 0, total: 0, vat: 0, social: 0, tax: 0, fees: 0, priv: 0 };
+  for (const r of rows) for (const k of Object.keys(totals)) totals[k] += r[k];
+  return { rows, totals, live: totals.priv - costs.priv };
 }

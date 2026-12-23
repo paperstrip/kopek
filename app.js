@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-23-01';
+} from './firebase-config.js?v=2026-12-23-02';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,10 +30,10 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-23-01';
-import { createMoney } from './money.js?v=2026-12-23-01';
+} from './billing.js?v=2026-12-23-02';
+import { createMoney } from './money.js?v=2026-12-23-02';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-23-01';
+import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-23-02';
 
 // =============================================================
 // Données
@@ -237,19 +237,42 @@ $('#login-form').addEventListener('submit', async (e) => {
 });
 $('#btn-logout').addEventListener('click', () => signOut(auth).catch(() => {}));
 
-/** Chiffre d'affaires annuel estimé : moyenne des mois terminés (12 derniers) × 12, sinon le mois en cours. */
+/** Chiffre d'affaires annuel estimé : moyenne des mois actifs (12 derniers et projection du mois en cours) × 12. */
 function yearlyRevenue() {
   const now = new Date();
   const total = (back) => {
     const a = new Date(now.getFullYear(), now.getMonth() - back, 1), b = new Date(now.getFullYear(), now.getMonth() - back + 1, 1);
     return monthSummary(STATE.clients, STATE.entries.filter((e) => ms(e.date) >= a && ms(e.date) < b)).total;
   };
-  const past = Array.from({ length: 12 }, (_, i) => total(i + 1)).filter((t) => t > 0);
-  return Math.round((past.length ? past.reduce((s, t) => s + t, 0) / past.length : total(0)) * 12);
+  // Le mois en cours compte pour sa projection : l'estimation suit votre rythme.
+  const y = now.getFullYear(), m = now.getMonth();
+  const current = forecast(STATE.clients, STATE.entries.filter((e) => ms(e.date) >= new Date(y, m, 1) && ms(e.date) < new Date(y, m + 1, 1)), y, m, now).total;
+  const months = [current, ...Array.from({ length: 12 }, (_, i) => total(i + 1))].filter((t) => t > 0);
+  return months.length ? Math.round(months.reduce((s, t) => s + t, 0) / months.length * 12) : 0;
+}
+/** Factures du mois affiché : une par client, une par compte de facturation pour Nessy. */
+function monthInvoices(projected) {
+  const entries = monthEntries();
+  const f = forecast(STATE.clients, entries, STATE.year, STATE.month, new Date());
+  const factor = projected && f.status === 'ok' ? f.factor : 1;
+  const list = entries.map((e) => (isFlat(e) ? e : { ...e, billedMinutes: (e.billedMinutes || 0) * factor }));
+  const out = [];
+  const push = (client, account, name, amount) => {
+    const key = invoiceKey(client.id, account), rec = STATE.invoices.get(key);
+    // Numéro de TVA étranger : facture sans TVA belge.
+    const foreign = /^[A-Z]{2}/i.test(client.vat || '') && !/^BE/i.test(client.vat);
+    if (amount > 0) out.push({ key, name, excl: rec?.amount ?? amount, vatRate: foreign ? 0 : 21, invoiced: !!rec, scaled: factor > 1, color: clientColor(client) });
+  };
+  for (const r of monthSummary(STATE.clients, list).rows) {
+    const split = r.nessy ? nessySplit(list.filter((e) => e.clientId === r.client.id), entryAccount) : null;
+    if (split && splitIsUsed(split)) split.accounts.forEach((a) => push(r.client, a.account, `${r.client.name} · ${accountLabel(a.account)}`, a.total));
+    else push(r.client, '', r.client.name, r.amount);
+  }
+  return out;
 }
 const MONEY = createMoney({
   $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background,
-  STATE, MONTHS, render, shiftMonth, yearlyRevenue,
+  STATE, MONTHS, render, shiftMonth, yearlyRevenue, monthInvoices,
   fs: { db, collection, doc, query, where, onSnapshot, setDoc, updateDoc, deleteDoc },
 });
 

@@ -4,14 +4,14 @@
 // Les calculs sont dans finance.js. app.js fournit ses utilitaires (`h`).
 //
 // kopek_finance/{uid}  { userId, profile, expenses: [{ id, name, amount, period, vatRate, pro, car }] }
-// kopek_receipts       { userId, day, amount, vatRate, label, split, done }
+// kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt } from './finance.js?v=2026-12-23-01';
+import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth } from './finance.js?v=2026-12-23-02';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
-  const M = { profile: withDefaults(), expenses: [], receipts: [], trips: [], loaded: false, editing: null };
+  const M = { profile: withDefaults(), expenses: [], receipts: [], trips: [], loaded: false, editing: null, mode: 'forecast', source: null };
   const uid = () => STATE.user.uid;
   const PERIODS = { month: 'par mois', quarter: 'par trimestre', year: 'par an' };
   const monthKey = () => `${STATE.year}-${String(STATE.month + 1).padStart(2, '0')}`;
@@ -60,7 +60,13 @@ export function createMoney(h) {
     const d = $('#m-day').value || today();
     const vatRate = Number($('#m-vat').value);
     const ctx = context(Number(d.slice(0, 4)));
-    return { amount, day: d, vatRate, ctx, split: splitReceipt(amount, vatRate, ctx.at(amount / (1 + vatRate / 100))) };
+    const total = (list, k) => list.reduce((s, r) => s + (r.split[k] || 0), 0);
+    const inYear = M.receipts.filter((r) => r.day.slice(0, 4) === d.slice(0, 4)), inMonth = inYear.filter((r) => r.day.slice(0, 7) === d.slice(0, 7));
+    const split = splitReceipt(amount, vatRate, ctx.at(amount / (1 + vatRate / 100)), {
+      prior: { excl: total(inYear, 'excl'), social: total(inYear, 'social'), tax: total(inYear, 'tax') },
+      month: { vatBack: ctx.costs.vatBack - total(inMonth, 'vatBack'), fees: ctx.costs.pro - total(inMonth, 'fees') },
+    });
+    return { amount, day: d, vatRate, ctx, split, before: total(inMonth, 'priv') };
   }
 
   // ---------- Affichage ----------
@@ -75,18 +81,18 @@ export function createMoney(h) {
     if (!sim) { box.innerHTML = '<p class="text-sm text-zinc-500 py-4">Indiquez le montant reçu, TVA comprise : la répartition s\'affiche ici.</p>'; return; }
     const { split: s, ctx } = sim;
     const pct = (n) => `${FR((n / s.total) * 100, 0)} % du versement`;
-    const same = M.receipts.filter((r) => r.day.slice(0, 7) === sim.day.slice(0, 7)).reduce((t, r) => t + r.split.left, 0);
-    const live = same + s.left - (ctx.costs.paid - ctx.costs.vatBack);
+    const live = sim.before + s.priv - ctx.costs.priv;
     box.innerHTML = `<div class="text-sm">
-      ${line('Compte TVA', copyable(s.vat), s.vat ? 'À reverser à l\'État, moins la TVA de vos frais' : 'Versement sans TVA')}
+      ${line('Compte TVA', copyable(s.vat), s.vatBack ? `${EUR(s.vat + s.vatBack)} facturés − ${EUR(s.vatBack)} récupérables sur vos frais` : s.vat ? 'À reverser à l\'État' : 'Versement sans TVA')}
       ${line('Compte impôts', copyable(s.tax), pct(s.tax))}
       ${line('Compte cotisations sociales', copyable(s.social), pct(s.social))}
-      ${line('Reste sur votre compte', EUR(s.left), 'Avant vos frais', 'font-semibold')}
+      ${line('Laisser sur le compte pro', EUR(s.fees), s.fees ? 'Pour les domiciliations de vos frais pro du mois' : 'Frais pro du mois déjà couverts, ou aucun')}
+      ${line('Compte privé', copyable(s.priv), '', 'font-semibold')}
       </div>
       <div class="mt-3 rounded-lg px-4 py-3 ${live >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}">
-        <div class="text-sm">Pour vivre en ${MONTHS[Number(sim.day.slice(5, 7)) - 1].toLowerCase()}, tous vos frais payés</div>
+        <div class="text-sm">Pour vivre en ${MONTHS[Number(sim.day.slice(5, 7)) - 1].toLowerCase()}, frais privés payés</div>
         <div id="m-live" class="text-2xl font-semibold tabular-nums mt-0.5">${EUR(live)}</div>
-        <div class="text-xs mt-1">${same ? `${EUR(same)} déjà disponibles + ` : ''}${EUR(s.left)} − ${EUR(ctx.costs.paid - ctx.costs.vatBack)} de frais du mois${ctx.costs.vatBack ? ' (TVA récupérable déduite)' : ''}</div>
+        <div class="text-xs mt-1">${sim.before ? `${EUR(sim.before)} déjà virés + ` : ''}${EUR(s.priv)} − ${EUR(ctx.costs.priv)} de frais privés</div>
       </div>
       ${ctx.scale.exact ? '' : `<p class="text-xs text-amber-800 mt-2">Barèmes ${sim.day.slice(0, 4)} pas encore intégrés : calcul fait avec ceux de ${ctx.scale.year}.</p>`}
       ${ctx.planned ? '' : '<p class="text-xs text-amber-800 mt-2">Chiffre d\'affaires annuel inconnu : indiquez-le dans « Ma situation », sinon l\'impôt est sous-estimé.</p>'}`;
@@ -94,19 +100,19 @@ export function createMoney(h) {
 
   function renderMonth() {
     const key = monthKey();
-    $('#m-period').textContent = `${MONTHS[STATE.month]} ${STATE.year}`;
     const list = M.receipts.filter((r) => r.day.startsWith(key));
     const sum = (k) => list.reduce((s, r) => s + r.split[k], 0);
     const { costs } = context(STATE.year);
-    const left = sum('left') - costs.paid + costs.vatBack;
+    const back = costs.vatBack - list.reduce((s, r) => s + (r.split.vatBack || 0), 0);
+    const left = sum('left') - costs.paid + back;
     $('#m-month').innerHTML = `<div class="text-sm">
       ${line('Reçu', EUR(sum('total')), `${list.length} versement${list.length > 1 ? 's' : ''}, TVA comprise`)}
       ${line('TVA', `− ${EUR(sum('vat'))}`)}${line('Impôts', `− ${EUR(sum('tax'))}`)}${line('Cotisations sociales', `− ${EUR(sum('social'))}`)}
-      ${line('Frais du mois', `− ${EUR(costs.paid)}`)}${costs.vatBack ? line('TVA récupérable sur vos frais', `+ ${EUR(costs.vatBack)}`, 'Récupérée via votre déclaration') : ''}
+      ${line('Frais du mois', `− ${EUR(costs.paid)}`)}${back > 0.005 ? line('TVA récupérable sur vos frais', `+ ${EUR(back)}`, 'Pas encore déduite du compte TVA') : ''}
       ${line('Reste pour vivre', list.length ? EUR(left) : '—', '', 'font-semibold text-base')}</div>`;
     $('#m-receipts').innerHTML = list.length ? list.map((r) => `<div class="row !px-0" data-id="${esc(r.id)}">
         <div class="flex-1 min-w-0"><div class="truncate text-sm">${esc(r.label || 'Versement')}</div>
-        <div class="text-xs text-zinc-500">${day(r.day)} · TVA ${EUR(r.split.vat)} · impôts ${EUR(r.split.tax)} · cotisations ${EUR(r.split.social)}</div>
+        <div class="text-xs text-zinc-500">${day(r.day)} · TVA ${EUR(r.split.vat)} · impôts ${EUR(r.split.tax)} · cotisations ${EUR(r.split.social)}${r.split.priv != null ? ` · privé ${EUR(r.split.priv)}` : ''}</div>
         <label class="inline-flex items-center gap-2 mt-1 text-xs text-zinc-600 cursor-pointer"><input type="checkbox" class="pick" data-done ${r.done ? 'checked' : ''}> Virements faits</label></div>
         <div class="text-sm font-medium tabular-nums">${EUR(r.amount)}</div>
         <button class="btn-icon-sm hover:text-red-600" data-del aria-label="Supprimer">${icon('trash')}</button></div>`).join('')
@@ -116,6 +122,33 @@ export function createMoney(h) {
       $('[data-done]', row).addEventListener('change', (ev) => background(fs.updateDoc(fs.doc(fs.db, 'kopek_receipts', r.id), { done: ev.target.checked }), 'Enregistrement impossible'));
       $('[data-del]', row).addEventListener('click', () => remove('kopek_receipts', r, 'Versement'));
     });
+  }
+
+  /** Projection : une facture par client et par mois (par compte pour Nessy). */
+  function renderPlan() {
+    const forecast = M.mode === 'forecast';
+    $('#m-period').textContent = `${MONTHS[STATE.month]} ${STATE.year}`;
+    $$('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === M.mode)));
+    const ctx = context(STATE.year), plan = planMonth(h.monthInvoices(forecast), ctx.at(), ctx.costs), t = plan.totals;
+    const cell = (l, v, cls = '') => `<div class="min-w-0"><div class="text-[11px] text-zinc-500 truncate">${l}</div><div class="text-sm tabular-nums whitespace-nowrap ${cls}">${EUR(v)}</div></div>`;
+    const cells = (r, cls) => `<div class="grid grid-cols-3 sm:grid-cols-6 gap-x-3 gap-y-2 mt-2">${cell('HTVA', r.excl)}${cell('TVA', r.vat)}${cell('Cotisations', r.social)}${cell('Impôts', r.tax)}${cell('Frais pro', r.fees)}${cell('Compte privé', r.priv, `font-semibold ${cls || ''}`)}</div>`;
+    if (!plan.rows.length) { $('#m-plan').innerHTML = '<p class="text-sm text-zinc-500 py-4">Aucune prestation encodée ce mois : la projection apparaîtra dès la première.</p>'; return; }
+    $('#m-plan').innerHTML = plan.rows.map((r, i) => {
+      const got = M.receipts.some((x) => x.source === r.key);
+      const tag = got ? '<span class="tag bg-emerald-50 text-emerald-800">Reçu</span>' : r.invoiced ? '<span class="tag tag-blue">Facturé</span>' : `<span class="tag">${forecast && r.scaled ? 'Prévision' : 'À facturer'}</span>`;
+      return `<div class="py-3 border-b border-zinc-100"><div class="flex items-center gap-2"><span class="dot" style="background:${r.color}"></span><span class="font-medium truncate">${esc(r.name)}</span>${tag}
+        <span class="ml-auto text-right font-semibold tabular-nums whitespace-nowrap">${EUR(r.total)}</span>${got ? '' : `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs" data-got="${i}">J'ai reçu</button>`}</div>${cells(r)}</div>`;
+    }).join('') + `<div class="pt-3"><div class="flex items-center gap-2 font-semibold"><span>Total du mois</span><span class="ml-auto tabular-nums">${EUR(t.total)}</span></div>${cells(t)}</div>
+      <div class="mt-4 rounded-lg px-4 py-3 ${plan.live >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}"><div class="text-sm">Pour vivre avec ${MONTHS[STATE.month].toLowerCase()}, une fois tout payé</div>
+        <div id="m-plan-live" class="text-2xl font-semibold tabular-nums">${EUR(plan.live)}</div><div class="text-xs mt-1">${EUR(t.priv)} vers le compte privé − ${EUR(ctx.costs.priv)} de frais privés</div></div>`;
+    $$('[data-got]').forEach((b) => b.addEventListener('click', () => {
+      const r = plan.rows[Number(b.dataset.got)];
+      $('#m-amount').value = amountInput(Math.round(r.total * 100) / 100); $('#m-vat').value = String(r.vatRate); $('#m-day').value = today();
+      $('#m-label').value = `${r.name} · ${MONTHS[STATE.month].toLowerCase()} ${STATE.year}`;
+      M.source = r.key;
+      renderSimulation();
+      $('#m-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }));
   }
 
   function renderExpenses() {
@@ -161,7 +194,7 @@ export function createMoney(h) {
     if (STATE.view !== 'money' || !STATE.user) return;
     if (!$('#m-day').value) $('#m-day').value = today();
     if (!$('#t-day').value) $('#t-day').value = today();
-    renderSimulation(); renderMonth(); renderExpenses(); renderTrips(); renderYear();
+    renderPlan(); renderSimulation(); renderMonth(); renderExpenses(); renderTrips(); renderYear();
   }
 
   // ---------- Fenêtres ----------
@@ -215,13 +248,16 @@ export function createMoney(h) {
   }
 
   function bind() {
+    $('#m-amount').addEventListener('input', () => { if (!$('#m-amount').value.trim()) M.source = null; });
+    $$('[data-mode]').forEach((b) => b.addEventListener('click', () => { M.mode = b.dataset.mode; renderPlan(); }));
     for (const id of ['#m-amount', '#m-vat', '#m-day']) $(id).addEventListener('input', renderSimulation);
     $('#m-result').addEventListener('click', (ev) => { const b = ev.target.closest('[data-copy]'); if (b) copyText(b.dataset.copy, b); });
     $('#m-form').addEventListener('submit', (ev) => {
       ev.preventDefault();
       const sim = simulate();
       if (!sim) return;
-      add('kopek_receipts', { day: sim.day, amount: sim.amount, vatRate: sim.vatRate, label: $('#m-label').value.trim(), split: sim.split, done: false });
+      add('kopek_receipts', { day: sim.day, amount: sim.amount, vatRate: sim.vatRate, label: $('#m-label').value.trim(), split: sim.split, source: M.source, done: false });
+      M.source = null;
       STATE.year = Number(sim.day.slice(0, 4)); STATE.month = Number(sim.day.slice(5, 7)) - 1;
       $('#m-amount').value = ''; $('#m-label').value = '';
       h.render(); toast('Versement enregistré');

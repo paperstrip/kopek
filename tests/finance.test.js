@@ -56,3 +56,26 @@ test('frais : périodicité et part professionnelle', () => {
 test('année sans barème : dernier connu, signalé', () => {
   assert.deepEqual([F.scaleFor(2027).year, F.scaleFor(2027).exact, F.scaleFor(2026).exact], [2026, false, true]);
 });
+
+test('rattrapage : une sous-estimation passée est corrigée au versement suivant', () => {
+  const prof = F.withDefaults(), low = F.yearEstimate({ revenue: 20000, deductible: 0, profile: prof, scale: s }), real = F.yearEstimate({ revenue: 48000, deductible: 0, profile: prof, scale: s });
+  const a = F.splitReceipt(4840, 21, low);
+  const b = F.splitReceipt(4840, 21, real, { prior: a });
+  near(a.tax + b.tax, real.tax * 8000 / 48000); near(a.social + b.social, real.social * 8000 / 48000);
+  assert.ok(b.tax > a.tax);
+});
+test('versement : frais pro et TVA récupérable couverts une seule fois', () => {
+  const y = F.yearEstimate({ revenue: 48000, deductible: 0, profile: F.withDefaults(), scale: s });
+  const a = F.splitReceipt(4840, 21, y, { month: { vatBack: 40, fees: 600 } });
+  assert.equal(a.vat, 800); assert.equal(a.fees, 600);
+  near(a.vat + a.social + a.tax + a.fees + a.priv, 4840, 0.001);
+});
+test('projection : chaque facture se répartit entièrement, frais comptés une fois', () => {
+  const y = F.yearEstimate({ revenue: 48000, deductible: 0, profile: F.withDefaults(), scale: s });
+  const m = F.planMonth([{ excl: 3000, vatRate: 21 }, { excl: 1000, vatRate: 0 }], y, { vatBack: 50, pro: 700, priv: 900 });
+  near(m.totals.total, 4630); near(m.totals.vat, 580); near(m.totals.fees, 700);
+  near(m.rows[1].vat, 0);
+  for (const r of [...m.rows, m.totals]) near(r.vat + r.social + r.tax + r.fees + r.priv, r.total);
+  near(m.live, m.totals.priv - 900);
+  assert.equal(F.planMonth([], y, { vatBack: 0, pro: 0, priv: 0 }).totals.total, 0);
+});

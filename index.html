@@ -9,7 +9,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-23-01';
+  window.KOPEK_VERSION = '2026-12-23-02';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -29,7 +29,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-23-01">
+<link rel="stylesheet" href="./styles.css?v=2026-12-23-02">
 </head>
 <body class="min-h-screen bg-zinc-50 text-zinc-900 font-sans antialiased">
 
@@ -258,6 +258,14 @@
       <div><h1 class="text-lg font-semibold">Argent</h1><p class="text-sm text-zinc-500">Ce que vous mettez de côté, et ce qui reste pour vivre. Estimation, à valider avec votre comptable.</p></div>
       <button id="m-profile" class="btn btn-secondary">Ma situation</button>
     </div>
+    <section class="panel p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-1">
+        <div class="flex items-center gap-1"><h2 class="font-semibold">Mes factures de <span id="m-period" class="lowercase"></span></h2><div class="flex"><button id="m-prev" class="btn-icon" aria-label="Mois précédent"><span data-icon="chevron-left"></span></button><button id="m-next" class="btn-icon" aria-label="Mois suivant"><span data-icon="chevron-right"></span></button></div></div>
+        <div class="segmented w-full sm:w-80"><button type="button" data-mode="forecast" role="radio">Fin de mois</button><button type="button" data-mode="actual" role="radio">Encodé à ce jour</button></div>
+      </div>
+      <p class="text-xs text-zinc-500">Une facture par client. « Fin de mois » prolonge votre rythme actuel ; un client déjà facturé garde son montant.</p>
+      <div id="m-plan"></div>
+    </section>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
       <div class="space-y-6">
         <form id="m-form" class="panel p-5" novalidate>
@@ -275,7 +283,7 @@
       </div>
       <div class="space-y-6">
         <section class="panel p-5">
-          <div class="flex items-center justify-between mb-1"><h2 id="m-period" class="font-semibold"></h2><div class="flex"><button id="m-prev" class="btn-icon" aria-label="Mois précédent"><span data-icon="chevron-left"></span></button><button id="m-next" class="btn-icon" aria-label="Mois suivant"><span data-icon="chevron-right"></span></button></div></div>
+          <h2 class="font-semibold mb-1">Réellement reçu ce mois</h2>
           <div id="m-month"></div>
           <h3 class="text-sm font-medium mt-4">Versements</h3><div id="m-receipts"></div>
         </section>
@@ -553,7 +561,7 @@
 
 <div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-23-01"></script>
-<script type="module" src="./app.js?v=2026-12-23-01"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-23-02"></script>
+<script type="module" src="./app.js?v=2026-12-23-02"></script>
 </body>
 </html>
