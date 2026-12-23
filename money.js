@@ -7,7 +7,7 @@
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-23-07';
+import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-23-08';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
@@ -171,15 +171,19 @@ export function createMoney(h) {
   }
 
   /** Réserve du compte pro : les débits tombent souvent avant le paiement des clients. */
-  function reserveBox(car) {
-    const isPro = (x) => x.car || Number(x.pro) > 0;
-    const reserve = monthlyExpenses(M.expenses, M.profile, car.pct).pro;
-    if (!reserve) return '';
-    const debits = M.expenses.filter((x) => isPro(x) && x.period === 'month' && x.dueDay).sort((a, b) => a.dueDay - b.dueDay);
+  const USUAL = ['Leasing voiture', 'Internet + télévision', 'Comptable', 'RC pro', 'Téléphone', 'Carburant'];
+  function reserveBox(car, fees) {
+    const fixed = M.expenses.filter((x) => (x.car || Number(x.pro) > 0) && x.period !== 'once').map((x) => ({ ...x, paid: expenseMonthly(x, M.profile, car.pct).paid })).sort((a, b) => b.paid - a.paid);
+    const reserve = fixed.reduce((s, x) => s + x.paid, 0), once = fees - reserve;
+    const missing = USUAL.slice(2).filter((n) => !twin(n));
+    if (!reserve && !missing.length) return '';
+    const row = (label, value, cls = '') => `<div class="flex justify-between gap-3 text-sm py-1 ${cls}"><span class="min-w-0">${label}</span><span class="tabular-nums whitespace-nowrap">${value}</span></div>`;
     return `<div id="m-reserve" class="mt-4 rounded-xl border border-zinc-200 px-5 py-4"><div class="text-sm font-medium">Réserve à garder sur le compte pro</div>
-      <div class="text-xl font-semibold tabular-nums mt-0.5">${EUR(reserve)}</div>
-      <p class="text-xs text-zinc-500 mt-1">Un mois de frais pro d'avance, à verser une seule fois : vos débits passent même si vos clients n'ont pas encore payé. Ensuite, la part « Compte pro » de chaque mois la reconstitue. Ce montant s'ajoute à la répartition ci-dessus.</p>
-      ${debits.length ? `<div class="mt-2">${debits.map((x) => `<div class="flex justify-between gap-3 text-sm py-1"><span class="truncate">Le ${x.dueDay} · ${esc(x.name)}</span><span class="tabular-nums whitespace-nowrap">${EUR(x.amount)}</span></div>`).join('')}</div>` : ''}</div>`;
+      <p class="text-xs text-zinc-500 mt-1 mb-2">Un mois de frais fixes d'avance, à verser une seule fois, pour que les débits passent même si vos clients n'ont pas encore payé. Elle s'ajoute aux ${EUR(fees)} du mois.</p>
+      ${fixed.map((x) => row(`${esc(x.name)}${x.dueDay ? ` · le ${x.dueDay}` : ''}`, EUR(x.paid))).join('')}
+      ${row('Réserve', EUR(reserve), 'font-semibold border-t border-zinc-200 mt-1 pt-2')}
+      ${once > 0.005 ? `<p class="text-xs text-zinc-500 mt-1">Vos frais ponctuels du mois (${EUR(once)}) n'y sont pas : ils ne reviennent pas.</p>` : ''}
+      ${missing.length ? `<div class="mt-3 rounded-lg bg-amber-50 text-amber-900 text-sm px-3 py-2">Réserve incomplète. Pas encore encodés : ${missing.join(', ')}.</div><button type="button" class="btn btn-secondary mt-3" id="m-configure">Compléter mes frais</button>` : ''}</div>`;
   }
 
   function renderPlan() {
@@ -199,9 +203,10 @@ export function createMoney(h) {
     $('#m-plan').innerHTML = `<div class="mt-3 mb-4"><div class="text-sm text-zinc-500">${plan.rows[0].typical ? 'Simulation d\'après vos derniers mois' : forecast ? 'Vous devriez recevoir' : 'À recevoir pour ce qui est encodé'}</div>
         <div class="text-3xl font-semibold tabular-nums">${EUR(t.total)}</div><div class="text-xs text-zinc-500">TVA comprise · ${EUR(t.excl)} HTVA · ${plan.rows.length} facture${plan.rows.length > 1 ? 's' : ''}</div></div>
       ${accountCards(t, { wide: true })}
-      ${reserveBox(ctx.car)}
+      ${reserveBox(ctx.car, t.fees)}
       ${lifeBox('m-plan-live', `Pour vivre avec ${label}, une fois tout payé`, plan.live, `${EUR(t.priv)} sur le compte privé − ${EUR(ctx.costs.priv)} de frais privés`)}
       <h3 class="font-medium text-sm mt-6">Détail par client</h3>${detail}${rulesBox(ctx, y, t)}`;
+    $('#m-configure')?.addEventListener('click', () => openConfig({ communal: null, tripDays: null, tripKm: null, expenses: USUAL.map((name) => ({ name, amount: null, dueDay: null })) }));
     $$('[data-got]').forEach((b) => b.addEventListener('click', () => {
       const r = plan.rows[Number(b.dataset.got)];
       $('#m-amount').value = amountInput(Math.round(r.total * 100) / 100); $('#m-vat').value = String(r.vatRate); $('#m-day').value = today();
@@ -378,8 +383,11 @@ export function createMoney(h) {
   function offerImport() {
     const data = readImport();
     if (!data || !M.loaded) return;
-    offered = data;
     history.replaceState(null, '', location.pathname + location.search);
+    openConfig(data);
+  }
+  function openConfig(data) {
+    offered = data;
     $('#i-list').innerHTML = data.expenses.map((x, i) => {
       const old = twin(x.name);
       return `<div class="flex items-center gap-3"><label for="i-${i}" class="flex-1 min-w-0 text-sm"><span class="block font-medium truncate">${esc(old?.name || x.name)}</span><span class="block text-xs text-zinc-500">${old ? 'Déjà encodé' : x.amount ? 'À ajouter' : 'Montant à compléter'}${x.dueDay ? ` · débité le ${x.dueDay}` : ''}</span></label>
