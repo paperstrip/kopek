@@ -72,7 +72,31 @@ export function createMoney(h) {
   // ---------- Affichage ----------
   const line = (label, value, note, cls = '') => `<div class="flex items-center justify-between gap-3 py-2.5 border-b border-zinc-100 last:border-b-0 ${cls}">
     <div class="min-w-0"><div>${label}</div>${note ? `<div class="text-xs text-zinc-500">${note}</div>` : ''}</div><div class="tabular-nums font-medium whitespace-nowrap">${value}</div></div>`;
-  const copyable = (n) => `<button type="button" class="copy tabular-nums" data-copy="${String(n.toFixed(2)).replace('.', ',')}" title="Copier le montant">${EUR(n)}</button>`;
+
+  // Les cinq comptes, toujours dans cet ordre et avec la même couleur (ordre validé pour le daltonisme).
+  const ACCOUNTS = [
+    { key: 'vat', name: 'Compte TVA', short: 'TVA', color: '#257de0', why: 'Votre déclaration TVA' },
+    { key: 'social', name: 'Compte cotisations', short: 'Cotisations', color: '#f47230', why: 'Votre caisse sociale' },
+    { key: 'tax', name: 'Compte impôts', short: 'Impôts', color: '#00b894', why: 'Votre impôt annuel' },
+    { key: 'fees', name: 'Compte pro', short: 'Frais pro', color: '#f2a600', why: 'À laisser pour vos frais pro' },
+    { key: 'priv', name: 'Compte privé', short: 'Privé', color: '#ee7fac', why: 'Pour vous' },
+  ];
+  /** Barre de répartition et une carte par compte. `copy` : montants à copier pour les virements. */
+  function accountCards(split, { copy = false, wide = false } = {}) {
+    const share = (n) => (split.total > 0 ? Math.max(0, n) / split.total * 100 : 0);
+    const bar = ACCOUNTS.filter((c) => split[c.key] > 0).map((c) => `<span style="flex:${share(split[c.key])} 1 0;background:${c.color}" title="${c.name} : ${EUR(split[c.key])} (${FR(share(split[c.key]), 0)} %)"></span>`).join('');
+    const cards = ACCOUNTS.map((c) => {
+      const n = split[c.key], out = copy && c.key !== 'fees' && n > 0;
+      return `<div class="acc ${c.key === 'priv' ? `acc-priv col-span-2 ${wide ? 'lg:col-span-1' : ''}` : ''}" style="border-top-color:${c.color}" data-account="${c.key}">
+        <div class="flex items-center justify-between gap-2"><span class="font-medium text-sm">${c.name}</span><span class="text-xs text-zinc-500 tabular-nums whitespace-nowrap">${FR(share(n), 0)} %</span></div>
+        <div class="acc-amount">${EUR(n)}</div>
+        <div class="text-xs text-zinc-500">${c.why}</div>
+        ${out ? `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs mt-2" data-copy="${n.toFixed(2).replace('.', ',')}">${icon('copy')}Copier</button>` : ''}</div>`;
+    }).join('');
+    return `<div class="acc-bar" role="img" aria-label="Répartition entre vos comptes, détaillée ci-dessous">${bar}</div><div class="grid grid-cols-2 ${wide ? 'lg:grid-cols-5' : ''} gap-3 mt-3">${cards}</div>`;
+  }
+  const lifeBox = (id, title, live, detail) => `<div class="mt-4 rounded-xl px-5 py-4 ${live >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}">
+      <div class="text-sm font-medium">${title}</div><div id="${id}" class="text-3xl font-semibold tabular-nums mt-0.5">${EUR(live)}</div><div class="text-xs mt-1">${detail}</div></div>`;
 
   function renderSimulation() {
     const box = $('#m-result');
@@ -80,20 +104,11 @@ export function createMoney(h) {
     $('#m-save').disabled = !sim;
     if (!sim) { box.innerHTML = '<p class="text-sm text-zinc-500 py-4">Indiquez le montant reçu, TVA comprise : la répartition s\'affiche ici.</p>'; return; }
     const { split: s, ctx } = sim;
-    const pct = (n) => `${FR((n / s.total) * 100, 0)} % du versement`;
     const live = sim.before + s.priv - ctx.costs.priv;
-    box.innerHTML = `<div class="text-sm">
-      ${line('Compte TVA', copyable(s.vat), s.vatBack ? `${EUR(s.vat + s.vatBack)} facturés − ${EUR(s.vatBack)} récupérables sur vos frais` : s.vat ? 'À reverser à l\'État' : 'Versement sans TVA')}
-      ${line('Compte impôts', copyable(s.tax), pct(s.tax))}
-      ${line('Compte cotisations sociales', copyable(s.social), pct(s.social))}
-      ${line('Laisser sur le compte pro', EUR(s.fees), s.fees ? 'Pour les domiciliations de vos frais pro du mois' : 'Frais pro du mois déjà couverts, ou aucun')}
-      ${line('Compte privé', copyable(s.priv), '', 'font-semibold')}
-      </div>
-      <div class="mt-3 rounded-lg px-4 py-3 ${live >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}">
-        <div class="text-sm">Pour vivre en ${MONTHS[Number(sim.day.slice(5, 7)) - 1].toLowerCase()}, frais privés payés</div>
-        <div id="m-live" class="text-2xl font-semibold tabular-nums mt-0.5">${EUR(live)}</div>
-        <div class="text-xs mt-1">${sim.before ? `${EUR(sim.before)} déjà virés + ` : ''}${EUR(s.priv)} − ${EUR(ctx.costs.priv)} de frais privés</div>
-      </div>
+    box.innerHTML = `<p class="text-sm font-medium mb-2">Répartissez ces ${EUR(s.total)} ainsi :</p>${accountCards(s, { copy: true })}
+      ${s.vatBack ? `<p class="text-xs text-zinc-500 mt-2">TVA : ${EUR(s.vat + s.vatBack)} facturés, moins ${EUR(s.vatBack)} récupérables sur vos frais.</p>` : ''}
+      ${!s.fees && ctx.costs.pro ? '<p class="text-xs text-zinc-500 mt-2">Compte pro : les frais de ce mois sont déjà couverts par un versement précédent.</p>' : ''}
+      ${lifeBox('m-live', `Pour vivre en ${MONTHS[Number(sim.day.slice(5, 7)) - 1].toLowerCase()}`, live, `${sim.before ? `${EUR(sim.before)} déjà virés + ` : ''}${EUR(s.priv)} sur le compte privé − ${EUR(ctx.costs.priv)} de frais privés`)}
       ${ctx.scale.exact ? '' : `<p class="text-xs text-amber-800 mt-2">Barèmes ${sim.day.slice(0, 4)} pas encore intégrés : calcul fait avec ceux de ${ctx.scale.year}.</p>`}
       ${ctx.planned ? '' : '<p class="text-xs text-amber-800 mt-2">Chiffre d\'affaires annuel inconnu : indiquez-le dans « Ma situation », sinon l\'impôt est sous-estimé.</p>'}`;
   }
@@ -130,17 +145,20 @@ export function createMoney(h) {
     $('#m-period').textContent = `${MONTHS[STATE.month]} ${STATE.year}`;
     $$('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === M.mode)));
     const ctx = context(STATE.year), plan = planMonth(h.monthInvoices(forecast), ctx.at(), ctx.costs), t = plan.totals;
-    const cell = (l, v, cls = '') => `<div class="min-w-0"><div class="text-[11px] text-zinc-500 truncate">${l}</div><div class="text-sm tabular-nums whitespace-nowrap ${cls}">${EUR(v)}</div></div>`;
-    const cells = (r, cls) => `<div class="grid grid-cols-3 sm:grid-cols-6 gap-x-3 gap-y-2 mt-2">${cell('HTVA', r.excl)}${cell('TVA', r.vat)}${cell('Cotisations', r.social)}${cell('Impôts', r.tax)}${cell('Frais pro', r.fees)}${cell('Compte privé', r.priv, `font-semibold ${cls || ''}`)}</div>`;
+    const cells = (r) => `<div class="grid grid-cols-3 sm:grid-cols-5 gap-x-3 gap-y-2 mt-2">${ACCOUNTS.map((c) => `<div class="min-w-0"><div class="text-xs text-zinc-500 truncate"><span class="dot mr-1" style="background:${c.color}"></span>${c.short}</div><div class="text-sm tabular-nums whitespace-nowrap">${EUR(r[c.key])}</div></div>`).join('')}</div>`;
     if (!plan.rows.length) { $('#m-plan').innerHTML = '<p class="text-sm text-zinc-500 py-4">Aucune prestation encodée ce mois : la projection apparaîtra dès la première.</p>'; return; }
-    $('#m-plan').innerHTML = plan.rows.map((r, i) => {
+    const label = MONTHS[STATE.month].toLowerCase();
+    const detail = plan.rows.map((r, i) => {
       const got = M.receipts.some((x) => x.source === r.key);
       const tag = got ? '<span class="tag bg-emerald-50 text-emerald-800">Reçu</span>' : r.invoiced ? '<span class="tag tag-blue">Facturé</span>' : `<span class="tag">${forecast && r.scaled ? 'Prévision' : 'À facturer'}</span>`;
-      return `<div class="py-3 border-b border-zinc-100"><div class="flex items-center gap-2"><span class="dot" style="background:${r.color}"></span><span class="font-medium truncate">${esc(r.name)}</span>${tag}
-        <span class="ml-auto text-right font-semibold tabular-nums whitespace-nowrap">${EUR(r.total)}</span>${got ? '' : `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs" data-got="${i}">J'ai reçu</button>`}</div>${cells(r)}</div>`;
-    }).join('') + `<div class="pt-3"><div class="flex items-center gap-2 font-semibold"><span>Total du mois</span><span class="ml-auto tabular-nums">${EUR(t.total)}</span></div>${cells(t)}</div>
-      <div class="mt-4 rounded-lg px-4 py-3 ${plan.live >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}"><div class="text-sm">Pour vivre avec ${MONTHS[STATE.month].toLowerCase()}, une fois tout payé</div>
-        <div id="m-plan-live" class="text-2xl font-semibold tabular-nums">${EUR(plan.live)}</div><div class="text-xs mt-1">${EUR(t.priv)} vers le compte privé − ${EUR(ctx.costs.priv)} de frais privés</div></div>`;
+      return `<div class="py-3 border-b border-zinc-100"><div class="flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-1"><span class="flex items-center gap-2 min-w-0 w-full sm:w-auto"><span class="dot" style="background:${r.color}"></span><span class="font-medium truncate">${esc(r.name)}</span>${tag}</span>
+        <span class="sm:ml-auto font-semibold tabular-nums whitespace-nowrap">${EUR(r.total)}</span>${got ? '' : `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs ml-auto sm:ml-0" data-got="${i}">J'ai reçu</button>`}</div>${cells(r)}</div>`;
+    }).join('');
+    $('#m-plan').innerHTML = `<div class="mt-3 mb-4"><div class="text-sm text-zinc-500">${forecast ? 'Vous devriez recevoir' : 'À recevoir pour ce qui est encodé'}</div>
+        <div class="text-3xl font-semibold tabular-nums">${EUR(t.total)}</div><div class="text-xs text-zinc-500">TVA comprise · ${EUR(t.excl)} HTVA · ${plan.rows.length} facture${plan.rows.length > 1 ? 's' : ''}</div></div>
+      ${accountCards(t, { wide: true })}
+      ${lifeBox('m-plan-live', `Pour vivre avec ${label}, une fois tout payé`, plan.live, `${EUR(t.priv)} sur le compte privé − ${EUR(ctx.costs.priv)} de frais privés`)}
+      <h3 class="font-medium text-sm mt-6">Détail par client</h3>${detail}`;
     $$('[data-got]').forEach((b) => b.addEventListener('click', () => {
       const r = plan.rows[Number(b.dataset.got)];
       $('#m-amount').value = amountInput(Math.round(r.total * 100) / 100); $('#m-vat').value = String(r.vatRate); $('#m-day').value = today();

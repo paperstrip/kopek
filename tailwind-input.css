@@ -37,7 +37,7 @@
   .segmented > button { @apply rounded-md text-sm text-zinc-600 transition; }
   .segmented > button[aria-checked="true"] { @apply bg-white text-zinc-900 font-medium shadow-sm; }
 
-  .tag { @apply inline-flex items-center h-5 px-2 rounded-full bg-zinc-100 text-[11px] font-medium text-zinc-600; }
+  .tag { @apply flex-none whitespace-nowrap inline-flex items-center h-5 px-2 rounded-full bg-zinc-100 text-[11px] font-medium text-zinc-600; }
   .tag-blue { @apply bg-blue-50 text-blue-700; }
 
   .kpi-label { @apply text-xs font-medium text-zinc-500 truncate; }
@@ -67,6 +67,11 @@
   .entry { @apply flex items-center gap-3 px-4 sm:px-5 py-3 border-b border-zinc-100 last:border-b-0 hover:bg-zinc-50/70 transition cursor-pointer; }
   .copy { @apply relative rounded-md px-1.5 -mx-1.5 py-0.5 text-left hover:bg-blue-50 hover:text-blue-700 transition cursor-copy; }
   .copy.copied { @apply bg-emerald-50 text-emerald-700; }
+  .acc { @apply rounded-xl border border-zinc-200 border-t-4 bg-white px-3 sm:px-4 py-3 min-w-0; }
+  .acc-priv { @apply bg-zinc-50; }
+  .acc-amount { @apply text-lg sm:text-xl font-semibold tabular-nums tracking-tight whitespace-nowrap mt-1; }
+  .acc-bar { @apply flex gap-0.5 h-5 rounded overflow-hidden; }
+  .acc-bar > span { min-width: 3px; }
   .sync { @apply inline-flex items-center h-5 px-1.5 rounded text-[11px] font-medium; }
   .sync-ok { @apply bg-emerald-50 text-emerald-700; }
   .sync-wait { @apply bg-zinc-100 text-zinc-500; }
