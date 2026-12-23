@@ -99,3 +99,11 @@ test('frais ponctuel : dans son mois seulement, une fois dans l\'année', () => 
   near(at('2026-11').deductibleYear, 2200); near(at('2026-12').deductibleYear, 2200);
   near(at('2027-01').deductibleYear, 1200);
 });
+
+test('détail de l\'impôt : les étapes retombent sur le total', () => {
+  for (const [net, prof] of [[49270, p], [8000, p], [90000, F.withDefaults({ children: 2, communal: 7 })]]) {
+    const t = F.taxSteps(net, prof, F.scaleFor(2026));
+    near(t.steps.reduce((s, x) => s + x.tax, 0) - t.exemption + t.communal, F.incomeTax(net, prof, F.scaleFor(2026)));
+    near(t.steps.reduce((s, x) => s + x.part, 0), net);
+  }
+});

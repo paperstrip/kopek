@@ -61,6 +61,21 @@ export function incomeTax(net, profile, scale) {
   return state * (1 + (Number(profile.communal) || 0) / 100);
 }
 
+/** Détail de l'impôt, pour l'afficher : tranches entamées, réduction de quotité, additionnels. */
+export function taxSteps(net, profile, scale) {
+  const steps = [];
+  let from = 0;
+  for (const [to, rate] of scale.brackets) {
+    if (net <= from) break;
+    const part = Math.min(net, to) - from;
+    steps.push({ from, to: Math.min(net, to), rate, part, tax: part * rate });
+    from = to;
+  }
+  const gross = steps.reduce((s, x) => s + x.tax, 0), total = incomeTax(net, profile, scale);
+  const state = total / (1 + (Number(profile.communal) || 0) / 100);
+  return { steps, exemption: gross - state, state, communal: total - state, total };
+}
+
 /** Cotisations sociales annuelles (frais de caisse compris) sur le revenu net. */
 export function socialContributions(net, profile, scale) {
   const s = scale.social;

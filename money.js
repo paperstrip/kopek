@@ -7,7 +7,7 @@
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType } from './finance.js?v=2026-12-23-04';
+import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType, taxSteps } from './finance.js?v=2026-12-23-05';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
@@ -85,13 +85,16 @@ export function createMoney(h) {
   /** Barre de répartition et une carte par compte. `copy` : montants à copier pour les virements. */
   function accountCards(split, { copy = false, wide = false } = {}) {
     const share = (n) => (split.total > 0 ? Math.max(0, n) / split.total * 100 : 0);
-    const bar = ACCOUNTS.filter((c) => split[c.key] > 0).map((c) => `<span style="flex:${share(split[c.key])} 1 0;background:${c.color}" title="${c.name} : ${EUR(split[c.key])} (${FR(share(split[c.key]), 0)} € sur 100 € reçus)"></span>`).join('');
+    // Pourcentages sur le montant hors TVA, comme le taux de TVA lui-même.
+    const ofExcl = (n) => `${FR(split.excl > 0 ? n / split.excl * 100 : 0, 1)} % du hors TVA`;
+    const rule = { vat: 'TVA facturée − TVA récupérée', social: ofExcl(split.social), tax: ofExcl(split.tax), fees: 'Vos frais pro du mois', priv: 'Tout ce qui reste' };
+    const bar = ACCOUNTS.filter((c) => split[c.key] > 0).map((c) => `<span style="flex:${share(split[c.key])} 1 0;background:${c.color}" title="${c.name} : ${EUR(split[c.key])}"></span>`).join('');
     const cards = ACCOUNTS.map((c) => {
       const n = split[c.key], out = copy && c.key !== 'fees' && n > 0;
       return `<div class="acc ${c.key === 'priv' ? `acc-priv col-span-2 ${wide ? 'lg:col-span-1' : ''}` : ''}" style="border-top-color:${c.color}" data-account="${c.key}">
         <div class="font-medium text-sm">${c.name}</div>
         <div class="acc-amount">${EUR(n)}</div>
-        <div class="text-xs text-zinc-500">${c.why}</div><div class="text-xs text-zinc-500 tabular-nums">${FR(share(n), 0)} € sur 100 € reçus</div>
+        <div class="text-xs text-zinc-500">${c.why}</div><div class="text-xs text-zinc-700 tabular-nums mt-1" data-rule>${rule[c.key]}</div>
         ${out ? `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs mt-2" data-copy="${n.toFixed(2).replace('.', ',')}">${icon('copy')}Copier</button>` : ''}</div>`;
     }).join('');
     return `<div class="acc-bar" role="img" aria-label="Répartition entre vos comptes, détaillée ci-dessous">${bar}</div><div class="grid grid-cols-2 ${wide ? 'lg:grid-cols-5' : ''} gap-3 mt-3">${cards}</div>`;
@@ -141,6 +144,32 @@ export function createMoney(h) {
   }
 
   /** Projection : une facture par client et par mois (par compte pour Nessy). */
+  /** Le calcul de chaque compte, étape par étape, avec les chiffres de l'utilisateur. */
+  function rulesBox(ctx, y, t) {
+    const p = M.profile, s = ctx.scale.social, pct = (n) => `${FR(n * 100, 2)} %`, of = (n) => (y.revenue > 0 ? n / y.revenue : 0);
+    const step = (label, value, strong) => `<div class="flex justify-between gap-3 py-1 ${strong ? 'font-semibold border-t border-zinc-200 mt-1 pt-2' : ''}"><span class="min-w-0">${label}</span><span class="tabular-nums whitespace-nowrap">${value}</span></div>`;
+    const block = (key, body) => { const c = ACCOUNTS.find((a) => a.key === key); return `<div class="py-4 border-b border-zinc-100 last:border-b-0 text-sm" data-rules="${key}"><div class="font-medium mb-1"><span class="dot mr-2" style="background:${c.color}"></span>${c.name}</div>${body}</div>`; };
+    const vatDue = t.total - t.excl, back = vatDue - t.vat, year = (n) => EUR(n, 0);
+    const base = p.status === 'complementaire' ? y.net : Math.max(y.net, s.minIncome);
+    const exempt = p.status === 'complementaire' && y.net < s.sideThreshold;
+    const low = Math.min(base, s.cap1), high = Math.max(0, Math.min(base, s.cap2) - s.cap1), dues = low * s.rate1 + high * s.rate2;
+    const other = Math.max(0, Number(p.otherIncome) || 0), tx = taxSteps(y.net + other, p, ctx.scale);
+    const month = (n, v) => step(`Ce mois : ${EUR(t.excl)} hors TVA × ${pct(of(n))}`, EUR(v), true);
+    return `<div id="m-rules" class="mt-6"><h3 class="font-medium">Comment ces montants sont calculés</h3>
+      ${block('vat', step(`TVA facturée à vos clients, sur ${EUR(t.excl)} hors TVA`, EUR(vatDue)) + step('TVA récupérée sur vos frais pro', `− ${EUR(back)}`) + step('À mettre de côté', EUR(t.vat), true))}
+      ${block('social', `<p class="text-xs text-zinc-500 mb-1">Elles se calculent sur votre revenu de l'année, pas sur une facture.</p>`
+        + step(`Chiffre d'affaires annuel hors TVA, ${p.revenue ? 'votre prévision' : 'estimé par Kopek'}`, year(y.revenue)) + step('Frais déductibles', `− ${year(ctx.costs.deductibleYear)}`) + step('Cotisations elles-mêmes, déductibles', `− ${year(y.social)}`) + step('Revenu net de l\'année', year(y.net), true)
+        + (exempt ? step(`Sous ${EUR(s.sideThreshold)} en complémentaire : rien à payer`, year(0))
+          : (base > y.net ? step('Revenu minimum légal pris comme base', year(base)) : '') + step(`${year(low)} × ${pct(s.rate1)}`, year(low * s.rate1)) + (high ? step(`${year(high)} × ${pct(s.rate2)}`, year(high * s.rate2)) : '') + step(`Frais de la caisse sociale, ${pct((Number(p.socialFee) || 0) / 100)}`, `+ ${year(y.social - dues)}`))
+        + step(`Cotisations de l'année, soit ${pct(of(y.social))} du chiffre d'affaires`, year(y.social), true) + month(y.social, t.social))}
+      ${block('tax', `<p class="text-xs text-zinc-500 mb-1">Par tranches, sur votre revenu net de l'année : ${year(y.net)}${other ? `, plus ${year(other)} d'autres revenus` : ''}.</p>`
+        + tx.steps.map((x) => step(`De ${year(x.from)} à ${year(x.to)} : ${FR(x.rate * 100, 0)} %`, year(x.tax))).join('') + step('Réduction pour la part non imposée', `− ${year(tx.exemption)}`) + step(`Taxe communale, ${pct((Number(p.communal) || 0) / 100)}`, `+ ${year(tx.communal)}`)
+        + (other ? step('Impôt déjà dû sur vos autres revenus', `− ${year(tx.total - y.tax)}`) : '') + step(`Impôt de l'année, soit ${pct(of(y.tax))} du chiffre d'affaires`, year(y.tax), true) + month(y.tax, t.tax))}
+      ${block('fees', M.expenses.filter((x) => (x.car || Number(x.pro) > 0) && (x.period !== 'once' || x.day.startsWith(monthKey()))).map((x) => step(esc(x.name), EUR(expenseMonthly(x, p, ctx.car.pct).paid))).join('') + step('À laisser sur le compte', EUR(t.fees), true))}
+      ${block('priv', step('Reçu, TVA comprise', EUR(t.total)) + step('TVA, cotisations, impôts et frais pro', `− ${EUR(t.total - t.priv)}`) + step('Pour vous', EUR(t.priv), true))}
+      <p class="text-xs text-zinc-500">Pourcentages arrondis à l'affichage. Barèmes des revenus ${ctx.scale.year}. Changez votre chiffre d'affaires ou la taxe communale dans « Ma situation ».</p></div>`;
+  }
+
   /** Réserve du compte pro : les débits tombent souvent avant le paiement des clients. */
   function reserveBox(car) {
     const isPro = (x) => x.car || Number(x.pro) > 0;
@@ -157,7 +186,7 @@ export function createMoney(h) {
     const forecast = M.mode === 'forecast';
     $('#m-period').textContent = `${MONTHS[STATE.month]} ${STATE.year}`;
     $$('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === M.mode)));
-    const ctx = context(monthKey()), plan = planMonth(h.monthInvoices(forecast), ctx.at(), ctx.costs), t = plan.totals;
+    const ctx = context(monthKey()), y = ctx.at(), plan = planMonth(h.monthInvoices(forecast), y, ctx.costs), t = plan.totals;
     const cells = (r) => `<div class="grid grid-cols-3 sm:grid-cols-5 gap-x-3 gap-y-2 mt-2">${ACCOUNTS.map((c) => `<div class="min-w-0"><div class="text-xs text-zinc-500 truncate"><span class="dot mr-1" style="background:${c.color}"></span>${c.short}</div><div class="text-sm tabular-nums whitespace-nowrap">${EUR(r[c.key])}</div></div>`).join('')}</div>`;
     if (!plan.rows.length) { $('#m-plan').innerHTML = '<p class="text-sm text-zinc-500 py-4">Aucune prestation encodée ce mois : la projection apparaîtra dès la première.</p>'; return; }
     const label = MONTHS[STATE.month].toLowerCase();
@@ -172,7 +201,7 @@ export function createMoney(h) {
       ${accountCards(t, { wide: true })}
       ${reserveBox(ctx.car)}
       ${lifeBox('m-plan-live', `Pour vivre avec ${label}, une fois tout payé`, plan.live, `${EUR(t.priv)} sur le compte privé − ${EUR(ctx.costs.priv)} de frais privés`)}
-      <h3 class="font-medium text-sm mt-6">Détail par client</h3>${detail}`;
+      <h3 class="font-medium text-sm mt-6">Détail par client</h3>${detail}${rulesBox(ctx, y, t)}`;
     $$('[data-got]').forEach((b) => b.addEventListener('click', () => {
       const r = plan.rows[Number(b.dataset.got)];
       $('#m-amount').value = amountInput(Math.round(r.total * 100) / 100); $('#m-vat').value = String(r.vatRate); $('#m-day').value = today();
