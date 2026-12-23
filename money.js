@@ -127,10 +127,10 @@ export function createMoney(h) {
         <span class="flex-1 min-w-0"><span class="block truncate text-sm">${esc(x.name)}</span><span class="block text-xs text-zinc-500">${pro}${m.vatBack ? ` · TVA récupérable ${EUR(m.vatBack)}` : ''}${x.period === 'month' ? '' : ` · ${EUR(x.amount)} ${PERIODS[x.period]}`}</span></span>
         <span class="text-sm font-medium tabular-nums">${EUR(m.paid)}</span></button>`;
     }).join('') + (M.expenses.length ? line('Total par mois', EUR(costs.paid), '', 'text-sm font-semibold') : '');
-    const left = [['Leasing voiture', 21, true], ['Internet', 21], ['Téléphone', 21], ['Comptable', 21], ['Loyer', 0]].filter(([n]) => !M.expenses.some((x) => x.name === n));
+    const left = [['Leasing voiture', 21, true], ['Internet', 21], ['Téléphone', 21], ['Comptable', 21, false, 100], ['RC pro', 0, false, 100], ['Loyer', 0, false, 0]].filter(([n]) => !M.expenses.some((x) => x.name === n));
     $('#m-suggest').innerHTML = left.map(([n]) => `<button type="button" class="chip !h-8 px-3 text-xs" data-suggest="${n}">+ ${n}</button>`).join('');
     $$('[data-expense]').forEach((b) => b.addEventListener('click', () => openExpense(M.expenses.find((x) => x.id === b.dataset.expense))));
-    $$('[data-suggest]').forEach((b) => b.addEventListener('click', () => { const [name, vatRate, c] = left.find(([n]) => n === b.dataset.suggest); openExpense({ name, vatRate, car: !!c }); }));
+    $$('[data-suggest]').forEach((b) => b.addEventListener('click', () => { const [name, vatRate, c, pro] = left.find(([n]) => n === b.dataset.suggest); openExpense({ name, vatRate, car: !!c, pro }); }));
   }
 
   function renderTrips() {
