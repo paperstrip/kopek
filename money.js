@@ -7,7 +7,7 @@
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth } from './finance.js?v=2026-12-23-02';
+import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType } from './finance.js?v=2026-12-23-03';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
@@ -178,10 +178,13 @@ export function createMoney(h) {
         <span class="flex-1 min-w-0"><span class="block truncate text-sm">${esc(x.name)}</span><span class="block text-xs text-zinc-500">${pro}${m.vatBack ? ` · TVA récupérable ${EUR(m.vatBack)}` : ''}${x.period === 'month' ? '' : ` · ${EUR(x.amount)} ${PERIODS[x.period]}`}</span></span>
         <span class="text-sm font-medium tabular-nums">${EUR(m.paid)}</span></button>`;
     }).join('') + (M.expenses.length ? line('Total par mois', EUR(costs.paid), '', 'text-sm font-semibold') : '');
-    const left = [['Leasing voiture', 21, true], ['Internet', 21], ['Téléphone', 21], ['Comptable', 21, false, 100], ['RC pro', 0, false, 100], ['Loyer', 0, false, 0]].filter(([n]) => !M.expenses.some((x) => x.name === n));
-    $('#m-suggest').innerHTML = left.map(([n]) => `<button type="button" class="chip !h-8 px-3 text-xs" data-suggest="${n}">+ ${n}</button>`).join('');
+    const left = EXPENSE_TYPES.filter((t) => !M.expenses.some((x) => expenseType(x.name) === t));
+    $('#m-suggest').innerHTML = left.map((t) => `<button type="button" class="chip !h-8 px-3 text-xs" data-suggest="${esc(t.name)}">+ ${esc(t.name)}</button>`).join('');
     $$('[data-expense]').forEach((b) => b.addEventListener('click', () => openExpense(M.expenses.find((x) => x.id === b.dataset.expense))));
-    $$('[data-suggest]').forEach((b) => b.addEventListener('click', () => { const [name, vatRate, c, pro] = left.find(([n]) => n === b.dataset.suggest); openExpense({ name, vatRate, car: !!c, pro }); }));
+    $$('[data-suggest]').forEach((b) => b.addEventListener('click', () => {
+      const { name, vatRate, car: isCar, pro } = expenseType(b.dataset.suggest);
+      openExpense({ name, vatRate, car: !!isCar, pro });
+    }));
   }
 
   function renderTrips() {
@@ -218,6 +221,7 @@ export function createMoney(h) {
   // ---------- Fenêtres ----------
   function openExpense(x = {}) {
     M.editing = x.id || null;
+    M.touched = false;
     $('#x-title').textContent = x.id ? 'Modifier le frais' : 'Nouveau frais';
     $('#x-name').value = x.name || ''; $('#x-amount').value = amountInput(x.amount); $('#x-period').value = x.period || 'month';
     $('#x-vat').value = String(x.vatRate ?? 21); $('#x-pro').value = amountInput(x.pro); $('#x-car').checked = !!x.car;
@@ -225,7 +229,23 @@ export function createMoney(h) {
     refreshExpense();
     openModal('#expense-modal', x.name ? '#x-amount' : '#x-name');
   }
-  const refreshExpense = () => $('#x-pro-box').classList.toggle('hidden', $('#x-car').checked);
+  function refreshExpense() {
+    $('#x-pro-box').classList.toggle('hidden', $('#x-car').checked);
+    const t = expenseType($('#x-name').value);
+    const why = !$('#x-car').checked && t && !t.car ? `Proposé : ${t.pro} %. ${t.why}` : '';
+    $('#x-pro-why').textContent = why;
+    $('#x-pro-why').classList.toggle('hidden', !why);
+  }
+  /** Nouveau frais : le nom tapé propose TVA et part pro, tant qu'on n'y a pas touché. */
+  function suggestFromName() {
+    const t = expenseType($('#x-name').value);
+    if (!M.editing && !M.touched) {
+      $('#x-pro').value = t && !t.car ? String(t.pro) : '';
+      $('#x-vat').value = String(t ? t.vatRate : 21);
+      $('#x-car').checked = !!t?.car;
+    }
+    refreshExpense();
+  }
   const fail = (sel, msg) => { $(sel).textContent = msg; $(sel).classList.remove('hidden'); };
 
   function submitExpense(ev) {
@@ -294,7 +314,8 @@ export function createMoney(h) {
     $('#m-add-expense').addEventListener('click', () => openExpense());
     $('#m-profile').addEventListener('click', openProfile);
     $('#m-meter').addEventListener('click', openProfile);
-    $('#x-car').addEventListener('change', refreshExpense);
+    $('#x-name').addEventListener('input', suggestFromName);
+    for (const id of ['#x-pro', '#x-vat', '#x-car']) $(id).addEventListener('input', () => { M.touched = true; refreshExpense(); });
     $('#expense-form').addEventListener('submit', submitExpense);
     $('#profile-form').addEventListener('submit', submitProfile);
     $('#x-delete').addEventListener('click', () => {

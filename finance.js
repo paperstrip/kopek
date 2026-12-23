@@ -161,3 +161,22 @@ export function planMonth(invoices, year, costs) {
   for (const r of rows) for (const k of Object.keys(totals)) totals[k] += r[k];
   return { rows, totals, live: totals.priv - costs.priv };
 }
+
+/**
+ * Réglages proposés selon le type de frais, volontairement prudents et toujours
+ * modifiables. Le premier motif trouvé dans le nom gagne : du plus précis au plus général.
+ */
+export const EXPENSE_TYPES = [
+  { name: 'Assurance auto', match: /assurance.*(auto|voiture)/, vatRate: 0, car: true, why: '' },
+  { name: 'Leasing voiture', match: /leasing|voiture|auto(?!mat)|carburant|essence|diesel|recharge|garage|pneu/, vatRate: 21, car: true, why: '' },
+  { name: 'Internet + télévision', match: /(internet|wifi|box|pack|bouquet|proximus|voo|orange|telenet).*(tv|tele(?!ph)|bouquet)|(tv|tele(?!ph)|bouquet).*(internet|wifi|box)|^(tv|television)/, vatRate: 21, pro: 45, why: 'La télévision est privée (comptée pour un tiers du pack), internet sert 5 jours sur 7. Si la facture détaille le prix de la télévision, ajustez.' },
+  { name: 'Internet', match: /internet|wifi|fibre/, vatRate: 21, pro: 70, why: '5 jours de travail sur 7. Maximum généralement admis : 75 %.' },
+  { name: 'Téléphone', match: /tele?phone|gsm|mobile|smartphone/, vatRate: 21, pro: 50, why: 'Moitié travail, moitié privé : la répartition la plus courante.' },
+  { name: 'RC pro', match: /\brc\b|responsabilite/, vatRate: 0, pro: 100, why: 'Assurance professionnelle, sans TVA à récupérer.' },
+  { name: 'Comptable', match: /comptab|fiduciaire/, vatRate: 21, pro: 100, why: 'Entièrement professionnel.' },
+  { name: 'Logiciels', match: /logiciel|abonnement|hebergement|domaine|licence|adobe|claude|chatgpt|figma|github/, vatRate: 21, pro: 100, why: 'Entièrement professionnel, si vous ne l\'utilisez que pour travailler.' },
+  { name: 'Électricité et chauffage', match: /electricite|chauffage|\bgaz\b|energie|mazout/, vatRate: 6, pro: 15, why: 'Part souvent admise pour un bureau à la maison.' },
+  { name: 'Loyer', match: /loyer|hypotheque|hypothecaire|\bpret\b/, vatRate: 0, pro: 0, why: 'Privé par défaut. Pour un bureau à la maison, comptez sa surface divisée par celle du logement, avec l\'accord de votre comptable.' },
+];
+const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export const expenseType = (name) => EXPENSE_TYPES.find((t) => t.match.test(plain(name))) || null;

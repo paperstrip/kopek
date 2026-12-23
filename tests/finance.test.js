@@ -79,3 +79,11 @@ test('projection : chaque facture se répartit entièrement, frais comptés une 
   near(m.live, m.totals.priv - 900);
   assert.equal(F.planMonth([], y, { vatBack: 0, pro: 0, priv: 0 }).totals.total, 0);
 });
+
+test('type de frais reconnu depuis le nom', () => {
+  const n = (s) => F.expenseType(s)?.name;
+  for (const [s, want] of [['Internet maison (avec bouquet télévision)', 'Internet + télévision'], ['Pack Proximus TV', 'Internet + télévision'], ['Internet maison', 'Internet'],
+    ['Téléphone', 'Téléphone'], ['Abonnement téléphone', 'Téléphone'], ['Internet et téléphone', 'Internet'], ['GSM', 'Téléphone'], ['RC pro', 'RC pro'], ['Assurance auto', 'Assurance auto'], ['Leasing Tesla', 'Leasing voiture'],
+    ['Électricité', 'Électricité et chauffage'], ['Abonnement Claude', 'Logiciels'], ['Outil automatisation', undefined], ['Courses', undefined]]) assert.equal(n(s), want, s);
+  for (const x of F.EXPENSE_TYPES) assert.equal(F.expenseType(x.name), x, x.name);
+});
