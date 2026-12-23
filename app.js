@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-22-02';
+} from './firebase-config.js?v=2026-12-23-01';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,9 +30,10 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-22-02';
+} from './billing.js?v=2026-12-23-01';
+import { createMoney } from './money.js?v=2026-12-23-01';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-22-02';
+import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-23-01';
 
 // =============================================================
 // Données
@@ -236,6 +237,22 @@ $('#login-form').addEventListener('submit', async (e) => {
 });
 $('#btn-logout').addEventListener('click', () => signOut(auth).catch(() => {}));
 
+/** Chiffre d'affaires annuel estimé : moyenne des mois terminés (12 derniers) × 12, sinon le mois en cours. */
+function yearlyRevenue() {
+  const now = new Date();
+  const total = (back) => {
+    const a = new Date(now.getFullYear(), now.getMonth() - back, 1), b = new Date(now.getFullYear(), now.getMonth() - back + 1, 1);
+    return monthSummary(STATE.clients, STATE.entries.filter((e) => ms(e.date) >= a && ms(e.date) < b)).total;
+  };
+  const past = Array.from({ length: 12 }, (_, i) => total(i + 1)).filter((t) => t > 0);
+  return Math.round((past.length ? past.reduce((s, t) => s + t, 0) / past.length : total(0)) * 12);
+}
+const MONEY = createMoney({
+  $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background,
+  STATE, MONTHS, render, shiftMonth, yearlyRevenue,
+  fs: { db, collection, doc, query, where, onSnapshot, setDoc, updateDoc, deleteDoc },
+});
+
 let bound = false;
 onAuthStateChanged(auth, (user) => {
   STATE.user = user;
@@ -265,6 +282,7 @@ function teardown() {
   clearTimeout(watchdog);
   STATE.clients = []; STATE.entries = []; STATE.clientsLoaded = false;
   STATE.settings = null; STATE.invoices = new Map(); STATE.pilotage = null; STATE.pendingDeletes = [];
+  MONEY.teardown();
 }
 
 function subscribe() {
@@ -316,6 +334,8 @@ function subscribe() {
     render();
     populateQuick(true);
   }, (err) => showError('Lecture de Pilotage impossible', err)));
+
+  unsubs.push(...MONEY.subscribe());
 
 }
 
@@ -425,7 +445,7 @@ function render() {
   const summary = monthSummary(STATE.clients, entries);
   FC = forecast(STATE.clients, entries, STATE.year, STATE.month, new Date());
   for (const [name, fn] of [['période', renderPeriod], ['indicateurs', renderKpis], ['nessy', renderNessy],
-    ['par client', renderByClient], ['saisie rapide', () => populateQuick()], ['prestations', renderEntries], ['export', renderExportLabel], ['clients', renderClients], ['pilotage', renderPilotagePanel]]) {
+    ['par client', renderByClient], ['saisie rapide', () => populateQuick()], ['prestations', renderEntries], ['export', renderExportLabel], ['clients', renderClients], ['pilotage', renderPilotagePanel], ['argent', () => MONEY.render()]]) {
     try { fn(summary, entries); } catch (ex) { console.error(`[kopek] rendu « ${name} » en échec`, ex); }
   }
   const ready = STATE.clientsLoaded;
@@ -440,6 +460,7 @@ function renderPeriod() {
   $$('[data-view]').forEach((b) => b.setAttribute('aria-current', b.dataset.view === STATE.view ? 'page' : 'false'));
   $('#view-dashboard').classList.toggle('hidden', STATE.view !== 'dashboard');
   $('#view-clients').classList.toggle('hidden', STATE.view !== 'clients');
+  $('#fab-new-entry').classList.toggle('hidden', STATE.view === 'money');
 }
 
 function renderForecastKpi() {
@@ -1812,6 +1833,7 @@ function shiftMonth(delta) {
 
 function bindUi() {
   paintIcons();
+  MONEY.bind();
   $$('[data-view]').forEach((b) => b.addEventListener('click', () => { STATE.view = b.dataset.view; render(); window.scrollTo(0, 0); }));
   $('#prev-month').addEventListener('click', () => shiftMonth(-1));
   $('#next-month').addEventListener('click', () => shiftMonth(1));

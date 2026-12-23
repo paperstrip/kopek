@@ -1,0 +1,130 @@
+// =============================================================
+// Répartition d'un versement reçu · module pur (ni DOM, ni Firestore)
+// -------------------------------------------------------------
+// Indépendant belge en PERSONNE PHYSIQUE, isolé. C'est une estimation pour
+// savoir quoi mettre de côté, pas une déclaration.
+//
+// Principe : on estime l'année entière (chiffre d'affaires, frais déductibles),
+// on calcule cotisations et impôt de l'année, puis chaque versement en
+// supporte sa part, au prorata de son montant HTVA.
+// =============================================================
+
+// Revenus 2026 (exercice d'imposition 2027). Montants à revoir chaque année.
+export const SCALES = {
+  2026: {
+    brackets: [[16720, 0.25], [29510, 0.40], [51070, 0.45], [Infinity, 0.50]],
+    exempt: 11550,
+    children: [0, 2130, 5130, 11440, 18510], extraChild: 7070,
+    social: { rate1: 0.205, cap1: 75024.54, rate2: 0.1416, cap2: 110562.42, minIncome: 17374.08, sideThreshold: 1922.16 },
+  },
+};
+/** Barème de l'année, ou le dernier connu avant elle (`exact` = false). */
+export function scaleFor(year) {
+  const known = Object.keys(SCALES).map(Number).sort((a, b) => a - b);
+  const y = known.filter((k) => k <= year).pop() ?? known[0];
+  return { ...SCALES[y], year: y, exact: y === year };
+}
+
+export const DEFAULT_PROFILE = {
+  status: 'principal',        // ou 'complementaire'
+  revenue: null,              // chiffre d'affaires HTVA annuel ; null = estimé depuis Kopek
+  otherIncome: 0,             // autres revenus imposables annuels (salaire…)
+  children: 0,
+  communal: 7,                // additionnels communaux, en %
+  socialFee: 4,               // frais de gestion de la caisse, en % des cotisations
+  carPro: null,               // part pro estimée de la voiture (%), sans relevé de compteur
+  carDeduct: 50,              // part déductible fiscalement de la voiture (%), selon CO2
+  carStart: null, carStartDate: '', carNow: null, carNowDate: '',
+};
+export const withDefaults = (p) => ({ ...DEFAULT_PROFILE, ...(p || {}) });
+
+const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+const PER_YEAR = { month: 12, quarter: 4, year: 1 };
+
+function progressive(income, brackets) {
+  let tax = 0, from = 0;
+  for (const [to, rate] of brackets) {
+    if (income <= from) break;
+    tax += (Math.min(income, to) - from) * rate;
+    from = to;
+  }
+  return tax;
+}
+
+/** Impôt annuel (additionnels communaux compris) sur un revenu net imposable. */
+export function incomeTax(net, profile, scale) {
+  const n = Math.max(0, Number(profile.children) || 0);
+  const last = scale.children.length - 1;
+  const kids = n <= last ? scale.children[n] : scale.children[last] + (n - last) * scale.extraChild;
+  const state = Math.max(0, progressive(Math.max(0, net), scale.brackets) - progressive(scale.exempt + kids, scale.brackets));
+  return state * (1 + (Number(profile.communal) || 0) / 100);
+}
+
+/** Cotisations sociales annuelles (frais de caisse compris) sur le revenu net. */
+export function socialContributions(net, profile, scale) {
+  const s = scale.social;
+  let base = Math.max(0, net);
+  if (profile.status === 'complementaire') { if (base < s.sideThreshold) return 0; } else base = Math.max(base, s.minIncome);
+  const due = Math.min(base, s.cap1) * s.rate1 + Math.max(0, Math.min(base, s.cap2) - s.cap1) * s.rate2;
+  return due * (1 + (Number(profile.socialFee) || 0) / 100);
+}
+
+/** Part professionnelle de la voiture : { pct, source, proKm, totalKm } (pct de 0 à 100). */
+export function carUsage(profile, trips) {
+  const start = Number(profile.carStart), now = Number(profile.carNow);
+  const hasMeter = profile.carStart != null && profile.carNow != null && profile.carStartDate && profile.carNowDate && now > start;
+  const inside = hasMeter ? trips.filter((t) => t.day >= profile.carStartDate && t.day <= profile.carNowDate) : trips;
+  const proKm = inside.reduce((s, t) => s + (Number(t.km) || 0), 0);
+  if (hasMeter) return { pct: clamp((proKm / (now - start)) * 100, 0, 100), source: 'km', proKm, totalKm: now - start, over: proKm > now - start };
+  if (profile.carPro != null) return { pct: clamp(Number(profile.carPro), 0, 100), source: 'estimate', proKm, totalKm: null };
+  return { pct: 0, source: 'none', proKm, totalKm: null };
+}
+
+/** Détail mensuel d'un frais : payé TVAC, TVA récupérable, part déductible. */
+export function expenseMonthly(x, profile, carPct) {
+  const paid = (Number(x.amount) || 0) * (PER_YEAR[x.period] || 12) / 12;
+  const rate = Number(x.vatRate) || 0;
+  const pro = clamp(x.car ? carPct : Number(x.pro) || 0, 0, 100) / 100;
+  const vat = paid - paid / (1 + rate / 100);
+  // Voiture : la TVA récupérable est plafonnée à 50 %.
+  const vatBack = vat * (x.car ? Math.min(pro, 0.5) : pro);
+  // Le coût supporté (TVA non récupérée comprise), pour sa part professionnelle.
+  const proCost = Math.max(0, paid * pro - vatBack);
+  const deductible = proCost * (x.car ? clamp(Number(profile.carDeduct) || 0, 0, 100) / 100 : 1);
+  return { paid, vatBack, deductible };
+}
+export function monthlyExpenses(expenses, profile, carPct) {
+  const t = { paid: 0, vatBack: 0, deductible: 0 };
+  for (const x of expenses) { const m = expenseMonthly(x, profile, carPct); t.paid += m.paid; t.vatBack += m.vatBack; t.deductible += m.deductible; }
+  return t;
+}
+
+/** Cotisations et impôt de l'année entière pour un chiffre d'affaires HTVA. */
+export function yearEstimate({ revenue, deductible, profile, scale }) {
+  const profit = Math.max(0, revenue - deductible);
+  // Les cotisations sont déductibles et calculées sur le revenu après leur
+  // propre déduction : on cherche net + cotisations(net) = bénéfice.
+  let lo = 0, hi = profit;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (mid + socialContributions(mid, profile, scale) > profit) hi = mid; else lo = mid;
+  }
+  const net = lo;
+  const social = socialContributions(net, profile, scale);
+  const other = Math.max(0, Number(profile.otherIncome) || 0);
+  const tax = Math.max(0, incomeTax(net + other, profile, scale) - incomeTax(other, profile, scale));
+  return { revenue, profit, net, social, tax };
+}
+
+/** Répartit un versement TVAC. `year` vient de yearEstimate. */
+export function splitReceipt(amount, vatRate, year) {
+  const total = r2(Number(amount) || 0);
+  const excl = r2(total / (1 + (Number(vatRate) || 0) / 100));
+  const vat = r2(total - excl);
+  const share = year.revenue > 0 ? excl / year.revenue : 0;
+  // Jamais plus que le versement lui-même (année à très faible chiffre d'affaires).
+  const social = r2(Math.min(excl, share * year.social));
+  const tax = r2(Math.min(excl - social, share * year.tax));
+  return { total, excl, vat, social, tax, left: r2(total - vat - social - tax) };
+}

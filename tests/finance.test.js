@@ -1,0 +1,58 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as F from '../finance.js';
+const s = F.scaleFor(2026), p = F.withDefaults({ communal: 0, socialFee: 0 });
+const near = (a, b, d = 0.02) => assert.ok(Math.abs(a - b) <= d, `${a} ≠ ${b}`);
+
+test('impôt : tranches et quotité exemptée', () => {
+  assert.equal(F.incomeTax(11550, p, s), 0);
+  near(F.incomeTax(16720, p, s), (16720 - 11550) * 0.25);
+  near(F.incomeTax(40000, p, s), 16720 * .25 + 12790 * .4 + 10490 * .45 - 11550 * .25);
+  near(F.incomeTax(40000, { ...p, communal: 7 }, s), F.incomeTax(40000, p, s) * 1.07);
+  near(F.incomeTax(40000, p, s) - F.incomeTax(40000, { ...p, children: 1 }, s), 2130 * .25);
+});
+test('cotisations : minimum trimestriel, plafonds, complémentaire', () => {
+  near(F.socialContributions(0, p, s) / 4, 890.42);
+  near(F.socialContributions(1e6, p, s) / 4, 5103.05);
+  const c = { ...p, status: 'complementaire' };
+  assert.equal(F.socialContributions(1900, c, s), 0);
+  near(F.socialContributions(5000, c, s), 1025);
+});
+test('année : net + cotisations = bénéfice', () => {
+  const y = F.yearEstimate({ revenue: 60000, deductible: 5000, profile: F.withDefaults(), scale: s });
+  near(y.net + y.social, 55000, 0.05);
+  assert.ok(y.tax > 0 && y.tax < y.net / 2);
+});
+test('complémentaire : le salaire pousse dans les tranches hautes', () => {
+  const e = (o) => F.yearEstimate({ revenue: 10000, deductible: 0, profile: { ...p, status: 'complementaire', otherIncome: o }, scale: s });
+  assert.ok(e(60000).tax > e(0).tax);
+  near(e(60000).tax, e(60000).net * 0.5);
+});
+test('versement : la somme des parts égale le montant ; 12 mois couvrent l\'année', () => {
+  const y = F.yearEstimate({ revenue: 42000, deductible: 3000, profile: F.withDefaults(), scale: s });
+  const r = F.splitReceipt(4235, 21, y);
+  assert.equal(r.vat, 735); assert.equal(r.excl, 3500);
+  near(r.vat + r.social + r.tax + r.left, 4235, 0.001);
+  near(r.tax * 12, y.tax, 0.1); near(r.social * 12, y.social, 0.1);
+  assert.equal(F.splitReceipt(1000, 0, y).vat, 0);
+  assert.ok(F.splitReceipt(121, 21, F.yearEstimate({ revenue: 100, deductible: 0, profile: p, scale: s })).left >= 0);
+});
+test('voiture : part pro selon les km, TVA plafonnée à 50 %', () => {
+  const prof = F.withDefaults({ carStart: 1000, carStartDate: '2026-01-01', carNow: 11000, carNowDate: '2026-06-30', carDeduct: 50 });
+  const trips = [{ day: '2026-02-01', km: 6000 }, { day: '2026-08-01', km: 999 }, { day: '2025-12-31', km: 999 }];
+  const u = F.carUsage(prof, trips);
+  assert.equal(u.pct, 60); assert.equal(u.source, 'km');
+  const m = F.expenseMonthly({ amount: 605, period: 'month', vatRate: 21, car: true }, prof, u.pct);
+  near(m.vatBack, 52.5); near(m.deductible, (363 - 52.5) * .5);
+  assert.equal(F.carUsage(F.withDefaults(), trips).pct, 0);
+  assert.equal(F.carUsage({ ...prof, carNow: 2000 }, trips).pct, 100);
+});
+test('frais : périodicité et part professionnelle', () => {
+  const m = F.expenseMonthly({ amount: 363, period: 'quarter', vatRate: 21, pro: 50 }, p, 0);
+  near(m.paid, 121); near(m.vatBack, 10.5); near(m.deductible, 50);
+  const priv = F.expenseMonthly({ amount: 900, period: 'month', vatRate: 0, pro: 0 }, p, 0);
+  assert.deepEqual([priv.paid, priv.vatBack, priv.deductible], [900, 0, 0]);
+});
+test('année sans barème : dernier connu, signalé', () => {
+  assert.deepEqual([F.scaleFor(2027).year, F.scaleFor(2027).exact, F.scaleFor(2026).exact], [2026, false, true]);
+});

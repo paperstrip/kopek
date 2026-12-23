@@ -24,6 +24,12 @@ GitHub Pages. Aucune étape de build n'est nécessaire pour la faire tourner.
   Statut « facturé » par client et par mois, signalé si les prestations
   changent ensuite. **Relevé de prestations** imprimable / PDF : document
   informatif, pas une facture.
+- **Argent** : pour chaque versement reçu (TVAC), ce qu'il faut mettre de côté
+  pour la TVA, l'impôt et les cotisations sociales, puis ce qui reste pour vivre
+  une fois les frais fixes payés. Les km professionnels et le compteur donnent la
+  part professionnelle de la voiture. C'est une estimation pour un indépendant
+  belge en personne physique, imposé seul ; barèmes dans `SCALES` (`finance.js`),
+  à compléter chaque année.
 - **Export CSV** du mois (séparateur `;`, virgule décimale, pour Excel fr-BE).
 
 ## Fichiers
@@ -33,6 +39,8 @@ GitHub Pages. Aucune étape de build n'est nécessaire pour la faire tourner.
 | `index.html` | Structure de la page |
 | `app.js` | Interface, lecture/écriture Firestore |
 | `billing.js` | Règles de facturation (module pur, testable dans node) |
+| `finance.js` | Répartition TVA, impôts, cotisations (pur ; `node --test tests/finance.test.js`) |
+| `money.js` | Vue « Argent » |
 | `firebase-config.js` | Initialisation Firebase (Auth, Firestore) |
 | `functions/` | Synchronisation Kopek → Pilotage — voir « Pilotage » |
 | `styles.css` | **Généré** depuis `tailwind-input.css` |
@@ -41,7 +49,8 @@ GitHub Pages. Aucune étape de build n'est nécessaire pour la faire tourner.
 
 Collections `kopek_clients`, `kopek_entries`, `kopek_settings` (vos
 coordonnées), `kopek_invoices` (statut « facturé ») et `kopek_pilotage`
-(référentiel et dernière synchronisation Pilotage), filtrées par `userId`. Les
+(référentiel et dernière synchronisation Pilotage), `kopek_finance`,
+`kopek_receipts` et `kopek_trips` (vue « Argent »), filtrées par `userId`. Les
 anciennes collections (`clients`, `time_logs`, `game_state`) ne sont plus lues ;
 elles peuvent être supprimées depuis la console Firebase.
 
@@ -55,11 +64,11 @@ npx tailwindcss -i tailwind-input.css -o styles.css --minify
 ## Vider le cache après un déploiement
 
 À chaque déploiement, incrémentez la version dans `version.json` et dans les
-`?v=` de `index.html` et `app.js` :
+`?v=` de `index.html`, `app.js` et `money.js` :
 
 ```bash
 OLD=2026-11-28-01; NEW=2026-11-29-01
-grep -rl "$OLD" index.html app.js version.json | xargs sed -i "s/$OLD/$NEW/g"
+grep -rl "$OLD" index.html app.js money.js version.json | xargs sed -i "s/$OLD/$NEW/g"
 ```
 
 ## Pilotage (Nessy)

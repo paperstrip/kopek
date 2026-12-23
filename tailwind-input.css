@@ -14,7 +14,7 @@
   .panel { @apply bg-white border border-zinc-200 rounded-xl; }
   .logo-mark { @apply inline-block w-5 h-5 rounded-md bg-blue-600; box-shadow: inset -6px -6px 0 0 rgba(255,255,255,.28); }
 
-  .nav-link { @apply px-3 py-1.5 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition; }
+  .nav-link { @apply whitespace-nowrap px-2 sm:px-3 py-1.5 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition; }
   .nav-link[aria-current="page"] { @apply text-zinc-900 bg-zinc-100 font-medium; }
 
   .btn { @apply inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-sm font-medium transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed; }
