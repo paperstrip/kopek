@@ -10,11 +10,13 @@
 // =============================================================
 
 // Revenus 2026 (exercice d'imposition 2027). Montants à revoir chaque année.
+// Impôt, quotité et enfants : fin.belgium.be (« Tax rates », « Enfants à charge »).
+// Cotisations : inasti.be (« Combien de cotisations sociales dois-je payer ? »).
 export const SCALES = {
   2026: {
     brackets: [[16720, 0.25], [29510, 0.40], [51070, 0.45], [Infinity, 0.50]],
     exempt: 11550,
-    children: [0, 2130, 5130, 11440, 18510], extraChild: 7070,
+    children: [0, 2030, 5230, 11720, 18970], extraChild: 7240,
     social: { rate1: 0.205, cap1: 75024.54, rate2: 0.1416, cap2: 110562.42, minIncome: 17374.08, sideThreshold: 1922.16 },
   },
 };
@@ -34,6 +36,7 @@ export const DEFAULT_PROFILE = {
   socialFee: 4,               // frais de gestion de la caisse, en % des cotisations
   carPro: null,               // part pro estimée de la voiture (%), si les km totaux sont inconnus
   carDeduct: 50,              // part déductible fiscalement de la voiture (%), selon CO2
+  carType: '',                // '', 'electric', 'fuel-old', 'fuel-mid', 'fuel-new', 'hybrid' (moteur et date du contrat)
   carMonths: {},              // km roulés au total, par mois : { 'AAAA-MM': km }
 };
 export const withDefaults = (p) => ({ ...DEFAULT_PROFILE, ...(p || {}) });
@@ -83,6 +86,20 @@ export function socialContributions(net, profile, scale) {
   if (profile.status === 'complementaire') { if (base < s.sideThreshold) return 0; } else base = Math.max(base, s.minIncome);
   const due = Math.min(base, s.cap1) * s.rate1 + Math.max(0, Math.min(base, s.cap2) - s.cap1) * s.rate2;
   return due * (1 + (Number(profile.socialFee) || 0) / 100);
+}
+
+/**
+ * Part fiscalement déductible de la voiture (%) pour les revenus de `year`.
+ * Circulaire « verdissement fiscal de la mobilité » : un contrat essence ou diesel
+ * signé du 1/7/2023 au 31/12/2025 est plafonné à 75 % en 2025, 50 % en 2026, 25 %
+ * en 2027, puis 0 ; signé dès 2026, 0 %. Sinon, le taux indiqué (formule CO2).
+ */
+export function carDeductRate(profile, year) {
+  const own = clamp(Number(profile.carDeduct) || 0, 0, 100);
+  if (profile.carType === 'electric') return 100;
+  if (profile.carType === 'fuel-new') return 0;
+  if (profile.carType === 'fuel-mid') return Math.min(own, year <= 2024 ? 100 : { 2025: 75, 2026: 50, 2027: 25 }[year] ?? 0);
+  return own;
 }
 
 /**
@@ -200,8 +217,9 @@ export function planMonth(invoices, year, costs) {
  * modifiables. Le premier motif trouvé dans le nom gagne : du plus précis au plus général.
  */
 export const EXPENSE_TYPES = [
-  { name: 'Assurance auto', match: /assurance.*(auto|voiture)/, vatRate: 0, car: true, why: '' },
-  { name: 'Leasing voiture', match: /leasing|voiture|auto(?!mat)|carburant|essence|diesel|recharge|garage|pneu/, vatRate: 21, car: true, why: '' },
+  { name: 'Assurance auto', hidden: true, match: /assurance.*(auto|voiture)/, vatRate: 0, car: true, why: '' },
+  { name: 'Carburant', match: /carburant|essence|diesel|recharge/, vatRate: 21, car: true, why: '' },
+  { name: 'Leasing voiture', match: /leasing|voiture|auto(?!mat)|garage|pneu/, vatRate: 21, car: true, why: '' },
   { name: 'Internet + télévision', match: /(internet|wifi|box|pack|bouquet|proximus|voo|orange|telenet).*(tv|tele(?!ph)|bouquet)|(tv|tele(?!ph)|bouquet).*(internet|wifi|box)|^(tv|television)/, vatRate: 21, pro: 45, why: 'La télévision est privée (comptée pour un tiers du pack), internet sert 5 jours sur 7. Si la facture détaille le prix de la télévision, ajustez.' },
   { name: 'Internet', match: /internet|wifi|fibre/, vatRate: 21, pro: 70, why: '5 jours de travail sur 7. Maximum généralement admis : 75 %.' },
   { name: 'Téléphone', match: /tele?phone|gsm|mobile|smartphone/, vatRate: 21, pro: 50, why: 'Moitié travail, moitié privé : la répartition la plus courante.' },

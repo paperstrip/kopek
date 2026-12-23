@@ -9,7 +9,7 @@ test('impôt : tranches et quotité exemptée', () => {
   near(F.incomeTax(16720, p, s), (16720 - 11550) * 0.25);
   near(F.incomeTax(40000, p, s), 16720 * .25 + 12790 * .4 + 10490 * .45 - 11550 * .25);
   near(F.incomeTax(40000, { ...p, communal: 7 }, s), F.incomeTax(40000, p, s) * 1.07);
-  near(F.incomeTax(40000, p, s) - F.incomeTax(40000, { ...p, children: 1 }, s), 2130 * .25);
+  near(F.incomeTax(40000, p, s) - F.incomeTax(40000, { ...p, children: 1 }, s), 2030 * .25);
 });
 test('cotisations : minimum trimestriel, plafonds, complémentaire', () => {
   near(F.socialContributions(0, p, s) / 4, 890.42);
@@ -86,7 +86,7 @@ test('projection : chaque facture se répartit entièrement, frais comptés une 
 test('type de frais reconnu depuis le nom', () => {
   const n = (s) => F.expenseType(s)?.name;
   for (const [s, want] of [['Internet maison (avec bouquet télévision)', 'Internet + télévision'], ['Pack Proximus TV', 'Internet + télévision'], ['Internet maison', 'Internet'],
-    ['Téléphone', 'Téléphone'], ['Abonnement téléphone', 'Téléphone'], ['Internet et téléphone', 'Internet'], ['GSM', 'Téléphone'], ['RC pro', 'RC pro'], ['Assurance auto', 'Assurance auto'], ['Leasing Tesla', 'Leasing voiture'],
+    ['Téléphone', 'Téléphone'], ['Abonnement téléphone', 'Téléphone'], ['Internet et téléphone', 'Internet'], ['GSM', 'Téléphone'], ['RC pro', 'RC pro'], ['Assurance auto', 'Assurance auto'], ['Leasing Tesla', 'Leasing voiture'], ['Carte essence', 'Carburant'],
     ['Électricité', 'Électricité et chauffage'], ['Abonnement Claude', 'Logiciels'], ['Outil automatisation', undefined], ['Courses', undefined]]) assert.equal(n(s), want, s);
   for (const x of F.EXPENSE_TYPES) assert.equal(F.expenseType(x.name), x, x.name);
 });
@@ -106,4 +106,11 @@ test('détail de l\'impôt : les étapes retombent sur le total', () => {
     near(t.steps.reduce((s, x) => s + x.tax, 0) - t.exemption + t.communal, F.incomeTax(net, prof, F.scaleFor(2026)));
     near(t.steps.reduce((s, x) => s + x.part, 0), net);
   }
+});
+
+test('voiture : part déductible selon le moteur et la date du contrat', () => {
+  const at = (carType, year, carDeduct = 80) => F.carDeductRate(F.withDefaults({ carType, carDeduct }), year);
+  assert.deepEqual([2025, 2026, 2027, 2028].map((y) => at('fuel-mid', y)), [75, 50, 25, 0]);
+  assert.equal(at('fuel-mid', 2026, 40), 40);
+  assert.deepEqual([at('electric', 2026), at('fuel-new', 2026), at('fuel-old', 2026), at('', 2026)], [100, 0, 80, 80]);
 });

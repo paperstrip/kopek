@@ -7,7 +7,7 @@
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType, taxSteps } from './finance.js?v=2026-12-23-05';
+import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate } from './finance.js?v=2026-12-23-06';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
@@ -26,7 +26,7 @@ export function createMoney(h) {
       fn(list); render();
     }, (err) => showError(label, err));
     return [
-      listen('kopek_finance', ([d]) => { M.profile = withDefaults(d?.profile); M.expenses = d?.expenses || []; M.loaded = true; }, 'Lecture des frais impossible'),
+      listen('kopek_finance', ([d]) => { M.profile = withDefaults(d?.profile); M.expenses = d?.expenses || []; M.loaded = true; offerImport(); }, 'Lecture des frais impossible'),
       listen('kopek_receipts', (l) => { M.receipts = l.sort((a, b) => b.day.localeCompare(a.day)); }, 'Lecture des versements impossible'),
       listen('kopek_trips', (l) => { M.trips = l.sort((a, b) => b.day.localeCompare(a.day)); }, 'Lecture des kilomètres impossible'),
     ];
@@ -49,7 +49,7 @@ export function createMoney(h) {
     const year = Number(month.slice(0, 4));
     const scale = scaleFor(year);
     const car = carUsage(M.profile, M.trips, year);
-    const costs = monthlyExpenses(M.expenses, M.profile, car.pct, month);
+    const costs = monthlyExpenses(M.expenses, { ...M.profile, carDeduct: carDeductRate(M.profile, year) }, car.pct, month);
     const auto = h.yearlyRevenue();
     const planned = M.profile.revenue || auto;
     const received = M.receipts.filter((r) => r.day.startsWith(String(year))).reduce((s, r) => s + r.split.excl, 0);
@@ -167,7 +167,7 @@ export function createMoney(h) {
         + (other ? step('Impôt déjà dû sur vos autres revenus', `− ${year(tx.total - y.tax)}`) : '') + step(`Impôt de l'année, soit ${pct(of(y.tax))} du chiffre d'affaires`, year(y.tax), true) + month(y.tax, t.tax))}
       ${block('fees', M.expenses.filter((x) => (x.car || Number(x.pro) > 0) && (x.period !== 'once' || x.day.startsWith(monthKey()))).map((x) => step(esc(x.name), EUR(expenseMonthly(x, p, ctx.car.pct).paid))).join('') + step('À laisser sur le compte', EUR(t.fees), true))}
       ${block('priv', step('Reçu, TVA comprise', EUR(t.total)) + step('TVA, cotisations, impôts et frais pro', `− ${EUR(t.total - t.priv)}`) + step('Pour vous', EUR(t.priv), true))}
-      <p class="text-xs text-zinc-500">Pourcentages arrondis à l'affichage. Barèmes des revenus ${ctx.scale.year}. Changez votre chiffre d'affaires ou la taxe communale dans « Ma situation ».</p></div>`;
+      <p class="text-xs text-zinc-500">Pourcentages arrondis à l'affichage. Barèmes des revenus ${ctx.scale.year} : <a class="underline" href="https://fin.belgium.be/en/private-individuals/tax-return/income/tax-rates" target="_blank" rel="noopener">SPF Finances</a> et <a class="underline" href="https://www.inasti.be/fr/faq/combien-de-cotisations-sociales-dois-je-payer" target="_blank" rel="noopener">INASTI</a>. Changez votre chiffre d'affaires ou la taxe communale dans « Ma situation ».</p></div>`;
   }
 
   /** Réserve du compte pro : les débits tombent souvent avant le paiement des clients. */
@@ -226,7 +226,7 @@ export function createMoney(h) {
     $('#m-expenses').innerHTML = M.expenses.filter((x) => x.period !== 'once').map(row).join('')
       + `<h3 class="text-sm font-medium mt-4">Ponctuels · ${month}</h3>${once.length ? once.map(row).join('') : '<p class="text-sm text-zinc-500 py-2">Aucun ce mois.</p>'}`
       + (M.expenses.length ? line(`Total de ${month}`.replace(/ de ([ao])/, ' d\'$1'), EUR(costs.paid), '', 'text-sm font-semibold') : '');
-    const left = EXPENSE_TYPES.filter((t) => !t.once && !M.expenses.some((x) => expenseType(x.name) === t));
+    const left = EXPENSE_TYPES.filter((t) => !t.once && !t.hidden && !M.expenses.some((x) => expenseType(x.name) === t));
     $('#m-suggest').innerHTML = left.map((t) => `<button type="button" class="chip !h-8 px-3 text-xs" data-suggest="${esc(t.name)}">+ ${esc(t.name)}</button>`).join('');
     $$('[data-expense]').forEach((b) => b.addEventListener('click', () => openExpense(M.expenses.find((x) => x.id === b.dataset.expense))));
     $$('[data-suggest]').forEach((b) => b.addEventListener('click', () => {
@@ -325,16 +325,28 @@ export function createMoney(h) {
   const NULLABLE = ['revenue', 'carPro'];
   function openProfile() {
     const p = M.profile;
-    $('#p-status').value = p.status;
+    $('#p-status').value = p.status; $('#p-cartype').value = p.carType;
     for (const [id, k] of Object.entries(NUMS)) $(`#${id}`).value = amountInput(p[k]);
     const auto = h.yearlyRevenue();
     $('#p-revenue').placeholder = auto ? `Automatique : ${FR(auto, 0)}` : 'ex. 45000';
     $('#p-error').classList.add('hidden');
+    refreshCarType();
     openModal('#profile-modal', '#p-revenue');
+  }
+  function refreshCarType() {
+    const type = $('#p-cartype').value;
+    $('#p-cardeduct').disabled = type === 'electric' || type === 'fuel-new';
+    $('#p-carnote').textContent = {
+      electric: 'Déductible à 100 %.',
+      'fuel-old': 'De 50 à 100 % selon le CO₂ (40 % à partir de 200 g/km) : votre comptable a le chiffre exact.',
+      'fuel-mid': 'Maximum 50 % en 2026, 25 % en 2027, puis plus rien. Un CO₂ élevé peut donner moins.',
+      'fuel-new': 'Plus déductible des impôts. La TVA reste récupérable selon vos km, jusqu\'à 50 %.',
+      hybrid: 'Règles particulières, surtout pour le carburant : demandez le taux à votre comptable.',
+    }[type] || 'Choisissez votre voiture : le taux dépend du moteur et de la date du contrat.';
   }
   function submitProfile(ev) {
     ev.preventDefault();
-    const p = { ...M.profile, status: $('#p-status').value };
+    const p = { ...M.profile, status: $('#p-status').value, carType: $('#p-cartype').value };
     for (const [id, k] of Object.entries(NUMS)) {
       const raw = $(`#${id}`).value.trim(), n = parseAmount(raw);
       if (raw && !(n >= 0)) return fail('#p-error', `Nombre illisible : « ${raw} ».`);
@@ -345,7 +357,58 @@ export function createMoney(h) {
     closeModals(); toast('Situation enregistrée');
   }
 
+  // ---------- Préremplissage par lien (#frais=…) ----------
+  // Le lien porte { communal, expenses: [{ name, amount, dueDay }] } en base64url. Rien
+  // n'est enregistré sans validation, et un frais déjà encodé garde ses réglages.
+  let offered = null;
+  function readImport() {
+    const m = /^#frais=([\w-]+)$/.exec(location.hash);
+    if (!m) return null;
+    try {
+      const raw = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
+      const num = (v, max) => (typeof v === 'number' && v > 0 && v <= max ? v : null);
+      const expenses = (Array.isArray(raw.expenses) ? raw.expenses : []).slice(0, 20).filter((x) => typeof x?.name === 'string' && x.name.trim())
+        .map((x) => ({ name: x.name.trim().slice(0, 60), amount: num(x.amount, 100000), dueDay: Number.isInteger(x.dueDay) ? num(x.dueDay, 31) : null }));
+      return expenses.length ? { communal: num(raw.communal, 100), expenses } : null;
+    } catch { return null; }
+  }
+  const twin = (name) => M.expenses.find((x) => x.period !== 'once' && (x.name === name || (expenseType(name) && expenseType(x.name) === expenseType(name))));
+  function offerImport() {
+    const data = readImport();
+    if (!data || !M.loaded) return;
+    offered = data;
+    history.replaceState(null, '', location.pathname + location.search);
+    $('#i-list').innerHTML = data.expenses.map((x, i) => {
+      const old = twin(x.name);
+      return `<div class="flex items-center gap-3"><label for="i-${i}" class="flex-1 min-w-0 text-sm"><span class="block font-medium truncate">${esc(old?.name || x.name)}</span><span class="block text-xs text-zinc-500">${old ? 'Déjà encodé' : x.amount ? 'À ajouter' : 'Montant à compléter'}${x.dueDay ? ` · débité le ${x.dueDay}` : ''}</span></label>
+        <input id="i-${i}" class="field !w-28 text-right" type="text" inputmode="decimal" autocomplete="off" placeholder="€ / mois" value="${esc(amountInput(old && old.period === 'month' ? old.amount : old ? '' : x.amount))}" ${old && old.period !== 'month' ? 'disabled' : ''} /></div>`;
+    }).join('');
+    $('#i-communal').textContent = data.communal ? `Taxe communale : ${FR(data.communal, data.communal % 1 ? 1 : 0)} %, modifiable dans « Ma situation ».` : '';
+    $('#i-error').classList.add('hidden');
+    openModal('#import-modal');
+  }
+  function submitImport(ev) {
+    ev.preventDefault();
+    if (!offered) return;
+    const expenses = [...M.expenses];
+    for (const [i, x] of offered.expenses.entries()) {
+      const raw = $(`#i-${i}`).value.trim(), amount = parseAmount(raw), old = twin(x.name);
+      if (raw && !(amount > 0)) return fail('#i-error', `Montant illisible pour « ${x.name} ».`);
+      if (old) {
+        expenses[expenses.indexOf(old)] = { ...old, amount: raw && old.period === 'month' ? amount : old.amount, dueDay: old.dueDay ?? (old.period === 'month' ? x.dueDay : null) };
+      } else if (raw) {
+        const t = expenseType(x.name);
+        expenses.push({ id: `x${Date.now().toString(36)}${i}`, name: x.name, amount, period: 'month', dueDay: x.dueDay, day: '', vatRate: t?.vatRate ?? 21, pro: t?.car ? 0 : t?.pro ?? 0, car: !!t?.car });
+      }
+    }
+    saveFinance({ expenses, profile: offered.communal ? { ...M.profile, communal: offered.communal } : M.profile });
+    offered = null;
+    closeModals(); toast('Frais enregistrés');
+  }
+
   function bind() {
+    $('#import-form').addEventListener('submit', submitImport);
+    window.addEventListener('hashchange', offerImport);
     $('#m-amount').addEventListener('input', () => { if (!$('#m-amount').value.trim()) M.source = null; });
     $$('[data-mode]').forEach((b) => b.addEventListener('click', () => { M.mode = b.dataset.mode; renderPlan(); }));
     for (const id of ['#m-amount', '#m-vat', '#m-day']) $(id).addEventListener('input', renderSimulation);
@@ -373,6 +436,7 @@ export function createMoney(h) {
     $('#m-next').addEventListener('click', () => h.shiftMonth(1));
     $('#m-add-expense').addEventListener('click', () => openExpense());
     $('#m-profile').addEventListener('click', openProfile);
+    $('#p-cartype').addEventListener('change', refreshCarType);
     $('#m-km-total').addEventListener('change', () => {
       const raw = $('#m-km-total').value.trim(), km = parseAmount(raw), carMonths = { ...M.profile.carMonths };
       if (raw && !(km >= 0)) { toast('Nombre de kilomètres illisible'); return; }
