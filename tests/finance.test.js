@@ -114,3 +114,11 @@ test('voiture : part déductible selon le moteur et la date du contrat', () => {
   assert.equal(at('fuel-mid', 2026, 40), 40);
   assert.deepEqual([at('electric', 2026), at('fuel-new', 2026), at('fuel-old', 2026), at('', 2026)], [100, 0, 80, 80]);
 });
+
+test('voiture : trajets habituels rapportés aux km annuels', () => {
+  const q = F.withDefaults({ tripDays: 3, tripKm: 100, carYearKm: 20000 });
+  near(F.carUsage(q, [], 2026).pct, 69); assert.equal(F.carUsage(q, [], 2026).source, 'routine');
+  assert.equal(F.carUsage({ ...q, carYearKm: null, carPro: 40 }, [], 2026).pct, 40);
+  near(F.carUsage({ ...q, carMonths: { '2026-12': 2300 } }, [], 2026).pct, 50);
+  near(F.carUsage({ ...q, carMonths: { '2026-12': 2000 } }, [{ day: '2026-12-22', km: 1000 }], 2026).pct, 50);
+});

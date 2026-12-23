@@ -7,7 +7,7 @@
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate } from './finance.js?v=2026-12-23-06';
+import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-23-07';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
@@ -188,7 +188,7 @@ export function createMoney(h) {
     $$('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === M.mode)));
     const ctx = context(monthKey()), y = ctx.at(), plan = planMonth(h.monthInvoices(forecast), y, ctx.costs), t = plan.totals;
     const cells = (r) => `<div class="grid grid-cols-3 sm:grid-cols-5 gap-x-3 gap-y-2 mt-2">${ACCOUNTS.map((c) => `<div class="min-w-0"><div class="text-xs text-zinc-500 truncate"><span class="dot mr-1" style="background:${c.color}"></span>${c.short}</div><div class="text-sm tabular-nums whitespace-nowrap">${EUR(r[c.key])}</div></div>`).join('')}</div>`;
-    if (!plan.rows.length) { $('#m-plan').innerHTML = '<p class="text-sm text-zinc-500 py-4">Aucune prestation encodée ce mois : la projection apparaîtra dès la première.</p>'; return; }
+    if (!plan.rows.length) { $('#m-plan').innerHTML = `<p class="text-sm text-zinc-500 py-4">${forecast ? 'Pas encore assez de prestations pour simuler ce mois.' : 'Aucune prestation encodée ce mois.'}</p>`; return; }
     const label = MONTHS[STATE.month].toLowerCase();
     const detail = plan.rows.map((r, i) => {
       const got = M.receipts.some((x) => x.source === r.key);
@@ -196,7 +196,7 @@ export function createMoney(h) {
       return `<div class="py-3 border-b border-zinc-100"><div class="flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-1"><span class="flex items-center gap-2 min-w-0 w-full sm:w-auto"><span class="dot" style="background:${r.color}"></span><span class="font-medium truncate">${esc(r.name)}</span>${tag}</span>
         <span class="sm:ml-auto font-semibold tabular-nums whitespace-nowrap">${EUR(r.total)}</span>${got ? '' : `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs ml-auto sm:ml-0" data-got="${i}">J'ai reçu</button>`}</div>${cells(r)}</div>`;
     }).join('');
-    $('#m-plan').innerHTML = `<div class="mt-3 mb-4"><div class="text-sm text-zinc-500">${forecast ? 'Vous devriez recevoir' : 'À recevoir pour ce qui est encodé'}</div>
+    $('#m-plan').innerHTML = `<div class="mt-3 mb-4"><div class="text-sm text-zinc-500">${plan.rows[0].typical ? 'Simulation d\'après vos derniers mois' : forecast ? 'Vous devriez recevoir' : 'À recevoir pour ce qui est encodé'}</div>
         <div class="text-3xl font-semibold tabular-nums">${EUR(t.total)}</div><div class="text-xs text-zinc-500">TVA comprise · ${EUR(t.excl)} HTVA · ${plan.rows.length} facture${plan.rows.length > 1 ? 's' : ''}</div></div>
       ${accountCards(t, { wide: true })}
       ${reserveBox(ctx.car)}
@@ -238,13 +238,15 @@ export function createMoney(h) {
   function renderTrips() {
     const { car } = context(monthKey());
     const list = M.trips.filter((t) => t.day.startsWith(monthKey()));
-    const pro = list.reduce((s, t) => s + t.km, 0), all = Number(M.profile.carMonths[monthKey()]) || 0;
+    const usual = !list.length && routineKm(M.profile) > 0;
+    const pro = usual ? routineKm(M.profile) / 12 : list.reduce((s, t) => s + t.km, 0), all = Number(M.profile.carMonths[monthKey()]) || 0;
     $('#m-km-title').textContent = `Voiture · ${MONTHS[STATE.month].toLowerCase()} ${STATE.year}`;
-    $('#m-km-pro').textContent = `${FR(pro, pro % 1 ? 1 : 0)} km`;
+    $('#m-km-pro').textContent = `${usual ? '≈ ' : ''}${FR(pro, usual || !(pro % 1) ? 0 : 1)} km`;
     if (document.activeElement !== $('#m-km-total')) $('#m-km-total').value = amountInput(all || '');
-    $('#m-km-share').textContent = all ? `${FR(Math.min(100, pro / all * 100), 0)} %` : '—';
+    $('#m-km-share').textContent = all ? `${FR(Math.min(100, pro / all * 100), 0)} %` : car.source === 'routine' ? `${FR(car.pct, 0)} %` : '—';
     $('#m-km-note').textContent = all && pro > all ? 'Vos km professionnels dépassent les km totaux : vérifiez les deux chiffres.'
       : car.source === 'km' ? `Vos frais de voiture comptent pour ${FR(car.pct, 0)} % professionnels${car.months > 1 ? `, sur ${car.months} mois connus` : ''}.${all ? '' : ' Ajoutez les km totaux de ce mois pour affiner.'}`
+        : car.source === 'routine' ? `Calcul automatique : ${FR(M.profile.tripDays, M.profile.tripDays % 1 ? 1 : 0)} trajets de ${FR(M.profile.tripKm, 0)} km par semaine, ${FR(M.profile.tripWeeks, 0)} semaines, sur ${FR(car.totalKm, 0)} km par an. Les km totaux du mois sont facultatifs.`
         : car.source === 'estimate' ? `En attendant vos km totaux, Kopek utilise votre estimation : ${FR(car.pct, 0)} %.`
           : 'Indiquez tous les km roulés ce mois, privé compris : Kopek en déduit la part professionnelle du leasing et des autres frais de voiture.';
     $('#m-trips').innerHTML = list.map((t) => `<div class="row !px-0 !py-2" data-trip="${esc(t.id)}"><div class="flex-1 min-w-0 text-sm truncate">${esc(t.purpose)}<span class="text-xs text-zinc-500"> · ${day(t.day)}</span></div>
@@ -321,8 +323,8 @@ export function createMoney(h) {
     closeModals(); toast('Frais enregistré');
   }
 
-  const NUMS = { 'p-revenue': 'revenue', 'p-other': 'otherIncome', 'p-children': 'children', 'p-communal': 'communal', 'p-fee': 'socialFee', 'p-carpro': 'carPro', 'p-cardeduct': 'carDeduct' };
-  const NULLABLE = ['revenue', 'carPro'];
+  const NUMS = { 'p-revenue': 'revenue', 'p-other': 'otherIncome', 'p-children': 'children', 'p-communal': 'communal', 'p-fee': 'socialFee', 'p-carpro': 'carPro', 'p-cardeduct': 'carDeduct', 'p-tripdays': 'tripDays', 'p-tripkm': 'tripKm', 'p-tripweeks': 'tripWeeks', 'p-yearkm': 'carYearKm' };
+  const NULLABLE = ['revenue', 'carPro', 'carYearKm'];
   function openProfile() {
     const p = M.profile;
     $('#p-status').value = p.status; $('#p-cartype').value = p.carType;
@@ -369,7 +371,7 @@ export function createMoney(h) {
       const num = (v, max) => (typeof v === 'number' && v > 0 && v <= max ? v : null);
       const expenses = (Array.isArray(raw.expenses) ? raw.expenses : []).slice(0, 20).filter((x) => typeof x?.name === 'string' && x.name.trim())
         .map((x) => ({ name: x.name.trim().slice(0, 60), amount: num(x.amount, 100000), dueDay: Number.isInteger(x.dueDay) ? num(x.dueDay, 31) : null }));
-      return expenses.length ? { communal: num(raw.communal, 100), expenses } : null;
+      return expenses.length ? { communal: num(raw.communal, 100), tripDays: num(raw.tripDays, 7), tripKm: num(raw.tripKm, 2000), expenses } : null;
     } catch { return null; }
   }
   const twin = (name) => M.expenses.find((x) => x.period !== 'once' && (x.name === name || (expenseType(name) && expenseType(x.name) === expenseType(name))));
@@ -384,6 +386,8 @@ export function createMoney(h) {
         <input id="i-${i}" class="field !w-28 text-right" type="text" inputmode="decimal" autocomplete="off" placeholder="€ / mois" value="${esc(amountInput(old && old.period === 'month' ? old.amount : old ? '' : x.amount))}" ${old && old.period !== 'month' ? 'disabled' : ''} /></div>`;
     }).join('');
     $('#i-communal').textContent = data.communal ? `Taxe communale : ${FR(data.communal, data.communal % 1 ? 1 : 0)} %, modifiable dans « Ma situation ».` : '';
+    $('#i-cartype').value = M.profile.carType; $('#i-km').value = amountInput(M.profile.carYearKm);
+    $('#i-days').value = amountInput(M.profile.tripDays || data.tripDays); $('#i-trip').value = amountInput(M.profile.tripKm || data.tripKm);
     $('#i-error').classList.add('hidden');
     openModal('#import-modal');
   }
@@ -401,9 +405,12 @@ export function createMoney(h) {
         expenses.push({ id: `x${Date.now().toString(36)}${i}`, name: x.name, amount, period: 'month', dueDay: x.dueDay, day: '', vatRate: t?.vatRate ?? 21, pro: t?.car ? 0 : t?.pro ?? 0, car: !!t?.car });
       }
     }
-    saveFinance({ expenses, profile: offered.communal ? { ...M.profile, communal: offered.communal } : M.profile });
+    const km = parseAmount($('#i-km').value), rawKm = $('#i-km').value.trim();
+    const tripDays = parseAmount($('#i-days').value || '0'), tripKm = parseAmount($('#i-trip').value || '0');
+    if ((rawKm && !(km > 0)) || !(tripDays >= 0 && tripKm >= 0)) return fail('#i-error', 'Trajets ou kilomètres illisibles.');
+    saveFinance({ expenses, profile: { ...M.profile, carYearKm: rawKm ? km : null, tripDays, tripKm, carType: $('#i-cartype').value, communal: offered.communal || M.profile.communal } });
     offered = null;
-    closeModals(); toast('Frais enregistrés');
+    closeModals(); toast('Tout est enregistré');
   }
 
   function bind() {

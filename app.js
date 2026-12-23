@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-23-06';
+} from './firebase-config.js?v=2026-12-23-07';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,10 +30,10 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-23-06';
-import { createMoney } from './money.js?v=2026-12-23-06';
+} from './billing.js?v=2026-12-23-07';
+import { createMoney } from './money.js?v=2026-12-23-07';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-23-06';
+import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-23-07';
 
 // =============================================================
 // Données
@@ -252,23 +252,45 @@ function yearlyRevenue() {
 }
 /** Factures du mois affiché : une par client, une par compte de facturation pour Nessy. */
 function monthInvoices(projected) {
-  const entries = monthEntries();
-  const f = forecast(STATE.clients, entries, STATE.year, STATE.month, new Date());
-  const factor = projected && f.status === 'ok' ? f.factor : 1;
-  const list = entries.map((e) => (isFlat(e) ? e : { ...e, billedMinutes: (e.billedMinutes || 0) * factor }));
-  const out = [];
-  const push = (client, account, name, amount) => {
+  const own = invoiceAmounts(STATE.year, STATE.month, projected);
+  const now = new Date(), index = STATE.year * 12 + STATE.month, current = now.getFullYear() * 12 + now.getMonth();
+  const typical = !own.length && projected && index >= current;
+  return (typical ? typicalInvoices(current) : own).map(({ client, account, name, amount, scaled }) => {
     const key = invoiceKey(client.id, account), rec = STATE.invoices.get(key);
     // Numéro de TVA étranger : facture sans TVA belge.
     const foreign = /^[A-Z]{2}/i.test(client.vat || '') && !/^BE/i.test(client.vat);
-    if (amount > 0) out.push({ key, name, excl: rec?.amount ?? amount, vatRate: foreign ? 0 : 21, invoiced: !!rec, scaled: factor > 1, color: clientColor(client) });
-  };
+    return { key, name, excl: rec?.amount ?? amount, vatRate: foreign ? 0 : 21, invoiced: !!rec, scaled, typical, color: clientColor(client) };
+  });
+}
+/** Montants HTVA d'un mois par client et compte de facturation. */
+function invoiceAmounts(year, month, projected) {
+  const a = new Date(year, month, 1), b = new Date(year, month + 1, 1);
+  const entries = STATE.entries.filter((e) => ms(e.date) >= a && ms(e.date) < b);
+  const f = forecast(STATE.clients, entries, year, month, new Date());
+  const factor = projected && f.status === 'ok' ? f.factor : 1;
+  const list = entries.map((e) => (isFlat(e) ? e : { ...e, billedMinutes: (e.billedMinutes || 0) * factor }));
+  const out = [];
+  const push = (client, account, name, amount) => { if (amount > 0) out.push({ client, account, name, amount, scaled: factor > 1 }); };
   for (const r of monthSummary(STATE.clients, list).rows) {
     const split = r.nessy ? nessySplit(list.filter((e) => e.clientId === r.client.id), entryAccount) : null;
-    if (split && splitIsUsed(split)) split.accounts.forEach((a) => push(r.client, a.account, `${r.client.name} · ${accountLabel(a.account)}`, a.total));
+    if (split && splitIsUsed(split)) split.accounts.forEach((x) => push(r.client, x.account, `${r.client.name} · ${accountLabel(x.account)}`, x.total));
     else push(r.client, '', r.client.name, r.amount);
   }
   return out;
+}
+/** Mois encore vide : moyenne des trois derniers mois travaillés, mois en cours projeté compris. */
+function typicalInvoices(current) {
+  const months = [];
+  for (let i = current; i > current - 12 && months.length < 3; i--) {
+    const list = invoiceAmounts(Math.floor(i / 12), i % 12, true);
+    if (list.length) months.push(list);
+  }
+  const sum = new Map();
+  for (const x of months.flat()) {
+    const k = `${x.client.id}|${x.account}`, o = sum.get(k);
+    if (o) o.amount += x.amount; else sum.set(k, { ...x, scaled: true });
+  }
+  return [...sum.values()].map((x) => ({ ...x, amount: Math.round(x.amount / months.length * 100) / 100 }));
 }
 const MONEY = createMoney({
   $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background,

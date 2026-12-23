@@ -37,6 +37,8 @@ export const DEFAULT_PROFILE = {
   carPro: null,               // part pro estimée de la voiture (%), si les km totaux sont inconnus
   carDeduct: 50,              // part déductible fiscalement de la voiture (%), selon CO2
   carType: '',                // '', 'electric', 'fuel-old', 'fuel-mid', 'fuel-new', 'hybrid' (moteur et date du contrat)
+  tripDays: 0, tripKm: 0, tripWeeks: 46, // trajets pro habituels : par semaine, km aller-retour, semaines par an
+  carYearKm: null,            // km roulés par an, privé compris
   carMonths: {},              // km roulés au total, par mois : { 'AAAA-MM': km }
 };
 export const withDefaults = (p) => ({ ...DEFAULT_PROFILE, ...(p || {}) });
@@ -105,17 +107,24 @@ export function carDeductRate(profile, year) {
 /**
  * Part professionnelle de la voiture : { pct, source, proKm, totalKm } (pct de 0 à 100).
  * Km pro / km totaux sur les mois de `year` dont le total est connu ; à défaut,
- * sur les mois connus des autres années, puis la part estimée.
+ * sur les mois connus des autres années, puis les trajets habituels rapportés aux
+ * km annuels, puis la part estimée. Un mois sans trajet encodé compte les habituels.
  */
+export const routineKm = (p) => (Number(p.tripDays) || 0) * (Number(p.tripKm) || 0) * (Number(p.tripWeeks) || 0);
 export function carUsage(profile, trips, year) {
   const all = Object.entries(profile.carMonths || {}).filter(([, km]) => Number(km) > 0);
   const own = all.filter(([m]) => m.startsWith(String(year)));
   const months = new Map(own.length ? own : all);
   const sum = (list) => list.reduce((s, n) => s + (Number(n) || 0), 0);
   if (months.size) {
-    const totalKm = sum([...months.values()]), proKm = sum(trips.filter((t) => months.has(t.day.slice(0, 7))).map((t) => t.km));
+    const totalKm = sum([...months.values()]), proKm = sum([...months.keys()].map((m) => {
+      const own = trips.filter((t) => t.day.startsWith(m));
+      return own.length ? sum(own.map((t) => t.km)) : routineKm(profile) / 12;
+    }));
     return { pct: clamp((proKm / totalKm) * 100, 0, 100), source: 'km', proKm, totalKm, months: months.size };
   }
+  const usual = routineKm(profile), yearKm = Number(profile.carYearKm) || 0;
+  if (usual > 0 && yearKm > 0) return { pct: clamp(usual / yearKm * 100, 0, 100), source: 'routine', proKm: usual, totalKm: yearKm };
   const proKm = sum(trips.map((t) => t.km));
   if (profile.carPro != null) return { pct: clamp(Number(profile.carPro), 0, 100), source: 'estimate', proKm, totalKm: null };
   return { pct: 0, source: 'none', proKm, totalKm: null };

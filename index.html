@@ -9,7 +9,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-23-06';
+  window.KOPEK_VERSION = '2026-12-23-07';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -29,7 +29,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-23-06">
+<link rel="stylesheet" href="./styles.css?v=2026-12-23-07">
 </head>
 <body class="min-h-screen bg-zinc-50 text-zinc-900 font-sans antialiased">
 
@@ -263,7 +263,7 @@
         <div class="flex items-center gap-1"><h2 class="font-semibold">Mes factures · <span id="m-period" class="lowercase"></span></h2><div class="flex"><button id="m-prev" class="btn-icon" aria-label="Mois précédent"><span data-icon="chevron-left"></span></button><button id="m-next" class="btn-icon" aria-label="Mois suivant"><span data-icon="chevron-right"></span></button></div></div>
         <div class="segmented w-full sm:w-80"><button type="button" data-mode="forecast" role="radio">Fin de mois</button><button type="button" data-mode="actual" role="radio">Encodé à ce jour</button></div>
       </div>
-      <p class="text-xs text-zinc-500">Une facture par client. « Fin de mois » prolonge votre rythme actuel ; un client déjà facturé garde son montant.</p>
+      <p class="text-xs text-zinc-500">Une facture par client. « Fin de mois » prolonge votre rythme actuel, ou reprend vos derniers mois si rien n'est encore encodé ; un client déjà facturé garde son montant.</p>
       <div id="m-plan"></div>
     </section>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
@@ -317,10 +317,13 @@
 <div id="import-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="i-title">
   <div class="modal-backdrop" data-close></div>
   <form id="import-form" class="modal-panel" novalidate>
-    <div class="modal-head"><h3 id="i-title" class="font-semibold">Vos frais mensuels</h3><button type="button" class="btn-icon" data-close aria-label="Fermer"><span data-icon="x"></span></button></div>
+    <div class="modal-head"><h3 id="i-title" class="font-semibold">Configurer Argent</h3><button type="button" class="btn-icon" data-close aria-label="Fermer"><span data-icon="x"></span></button></div>
     <div class="modal-body space-y-4">
-      <p class="text-sm text-zinc-500">Montants par mois, TVA comprise. Corrigez ou complétez ; une case vide est ignorée. Tout reste modifiable ensuite.</p>
+      <p class="text-sm text-zinc-500">Frais par mois, TVA comprise : ils se répètent tout seuls. Corrigez ou complétez ; une case vide est ignorée. Tout reste modifiable ensuite.</p>
       <div id="i-list" class="space-y-3"></div>
+      <div class="border-t border-zinc-100 pt-4"><label for="i-cartype" class="field-label">Votre voiture</label><select id="i-cartype" class="field"><option value="">À choisir</option><option value="electric">Électrique, contrat jusqu'à fin 2026</option><option value="fuel-old">Essence ou diesel, contrat avant juillet 2023</option><option value="fuel-mid">Essence ou diesel, contrat de juillet 2023 à fin 2025</option><option value="fuel-new">Essence ou diesel, contrat dès 2026</option><option value="hybrid">Hybride rechargeable</option></select></div>
+      <div class="grid grid-cols-2 gap-3"><div><label for="i-days" class="field-label">Trajets pro par semaine</label><input id="i-days" class="field" type="text" inputmode="decimal" autocomplete="off" /></div><div><label for="i-trip" class="field-label">Km aller-retour</label><input id="i-trip" class="field" type="text" inputmode="decimal" autocomplete="off" /></div></div>
+      <div><label for="i-km" class="field-label">Km roulés par an, privé compris</label><input id="i-km" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="souvent dans le contrat de leasing" /></div>
       <p id="i-communal" class="text-xs text-zinc-500"></p>
       <div id="i-error" class="hidden notice notice-danger"></div>
     </div>
@@ -361,6 +364,8 @@
         <div><label for="p-children" class="field-label">Enfants à charge</label><input id="p-children" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div><div><label for="p-communal" class="field-label">Taxe communale (%)</label><input id="p-communal" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div>
         <div><label for="p-fee" class="field-label">Frais de caisse sociale (%)</label><input id="p-fee" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div><div><label for="p-cardeduct" class="field-label">Voiture : déductible (%)</label><input id="p-cardeduct" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div>
         <div class="col-span-2"><label for="p-cartype" class="field-label">Votre voiture</label><select id="p-cartype" class="field"><option value="">À choisir</option><option value="electric">Électrique, contrat jusqu'à fin 2026</option><option value="fuel-old">Essence ou diesel, contrat avant juillet 2023</option><option value="fuel-mid">Essence ou diesel, contrat de juillet 2023 à fin 2025</option><option value="fuel-new">Essence ou diesel, contrat dès 2026</option><option value="hybrid">Hybride rechargeable</option></select><p id="p-carnote" class="text-xs text-zinc-500 mt-1"></p></div></div>
+      <div class="grid grid-cols-2 gap-3"><div><label for="p-tripdays" class="field-label">Trajets pro par semaine</label><input id="p-tripdays" class="field" type="text" inputmode="decimal" autocomplete="off" /></div><div><label for="p-tripkm" class="field-label">Km aller-retour</label><input id="p-tripkm" class="field" type="text" inputmode="decimal" autocomplete="off" /></div>
+        <div><label for="p-tripweeks" class="field-label">Semaines par an</label><input id="p-tripweeks" class="field" type="text" inputmode="decimal" autocomplete="off" /></div><div><label for="p-yearkm" class="field-label">Km totaux par an</label><input id="p-yearkm" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="privé compris" /></div></div>
       <div><label for="p-carpro" class="field-label">Voiture : part professionnelle estimée (%)</label><input id="p-carpro" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="Seulement si vous ne connaissez pas vos km totaux" /></div><div id="p-error" class="hidden notice notice-danger"></div></div>
     <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>Annuler</button><button type="submit" class="btn btn-primary">Enregistrer</button></div>
   </form>
@@ -585,7 +590,7 @@
 
 <div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-23-06"></script>
-<script type="module" src="./app.js?v=2026-12-23-06"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-23-07"></script>
+<script type="module" src="./app.js?v=2026-12-23-07"></script>
 </body>
 </html>
