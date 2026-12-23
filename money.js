@@ -3,17 +3,17 @@
 // -------------------------------------------------------------
 // Les calculs sont dans finance.js. app.js fournit ses utilitaires (`h`).
 //
-// kopek_finance/{uid}  { userId, profile, expenses: [{ id, name, amount, period, vatRate, pro, car }] }
+// kopek_finance/{uid}  { userId, profile, expenses: [{ id, name, amount, period, day, vatRate, pro, car }] }
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType } from './finance.js?v=2026-12-23-03';
+import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType } from './finance.js?v=2026-12-23-04';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
   const M = { profile: withDefaults(), expenses: [], receipts: [], trips: [], loaded: false, editing: null, mode: 'forecast', source: null };
   const uid = () => STATE.user.uid;
-  const PERIODS = { month: 'par mois', quarter: 'par trimestre', year: 'par an' };
+  const PERIODS = { month: 'par mois', quarter: 'par trimestre', year: 'par an', once: 'une seule fois' };
   const monthKey = () => `${STATE.year}-${String(STATE.month + 1).padStart(2, '0')}`;
   const today = () => inputDate(new Date());
   const day = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('fr-BE', { day: 'numeric', month: 'short' });
@@ -45,21 +45,22 @@ export function createMoney(h) {
   };
 
   // ---------- Calculs ----------
-  function context(year) {
+  function context(month) {
+    const year = Number(month.slice(0, 4));
     const scale = scaleFor(year);
     const car = carUsage(M.profile, M.trips);
-    const costs = monthlyExpenses(M.expenses, M.profile, car.pct);
+    const costs = monthlyExpenses(M.expenses, M.profile, car.pct, month);
     const auto = h.yearlyRevenue();
     const planned = M.profile.revenue || auto;
     const received = M.receipts.filter((r) => r.day.startsWith(String(year))).reduce((s, r) => s + r.split.excl, 0);
-    return { scale, car, costs, auto, planned, received, at: (extra = 0) => yearEstimate({ revenue: Math.max(planned, received + extra), deductible: costs.deductible * 12, profile: M.profile, scale }) };
+    return { scale, car, costs, auto, planned, received, at: (extra = 0) => yearEstimate({ revenue: Math.max(planned, received + extra), deductible: costs.deductibleYear, profile: M.profile, scale }) };
   }
   function simulate() {
     const amount = parseAmount($('#m-amount').value);
     if (!(amount > 0)) return null;
     const d = $('#m-day').value || today();
     const vatRate = Number($('#m-vat').value);
-    const ctx = context(Number(d.slice(0, 4)));
+    const ctx = context(d.slice(0, 7));
     const total = (list, k) => list.reduce((s, r) => s + (r.split[k] || 0), 0);
     const inYear = M.receipts.filter((r) => r.day.slice(0, 4) === d.slice(0, 4)), inMonth = inYear.filter((r) => r.day.slice(0, 7) === d.slice(0, 7));
     const split = splitReceipt(amount, vatRate, ctx.at(amount / (1 + vatRate / 100)), {
@@ -117,7 +118,7 @@ export function createMoney(h) {
     const key = monthKey();
     const list = M.receipts.filter((r) => r.day.startsWith(key));
     const sum = (k) => list.reduce((s, r) => s + r.split[k], 0);
-    const { costs } = context(STATE.year);
+    const { costs } = context(monthKey());
     const back = costs.vatBack - list.reduce((s, r) => s + (r.split.vatBack || 0), 0);
     const left = sum('left') - costs.paid + back;
     $('#m-month').innerHTML = `<div class="text-sm">
@@ -144,7 +145,7 @@ export function createMoney(h) {
     const forecast = M.mode === 'forecast';
     $('#m-period').textContent = `${MONTHS[STATE.month]} ${STATE.year}`;
     $$('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === M.mode)));
-    const ctx = context(STATE.year), plan = planMonth(h.monthInvoices(forecast), ctx.at(), ctx.costs), t = plan.totals;
+    const ctx = context(monthKey()), plan = planMonth(h.monthInvoices(forecast), ctx.at(), ctx.costs), t = plan.totals;
     const cells = (r) => `<div class="grid grid-cols-3 sm:grid-cols-5 gap-x-3 gap-y-2 mt-2">${ACCOUNTS.map((c) => `<div class="min-w-0"><div class="text-xs text-zinc-500 truncate"><span class="dot mr-1" style="background:${c.color}"></span>${c.short}</div><div class="text-sm tabular-nums whitespace-nowrap">${EUR(r[c.key])}</div></div>`).join('')}</div>`;
     if (!plan.rows.length) { $('#m-plan').innerHTML = '<p class="text-sm text-zinc-500 py-4">Aucune prestation encodée ce mois : la projection apparaîtra dès la première.</p>'; return; }
     const label = MONTHS[STATE.month].toLowerCase();
@@ -170,15 +171,20 @@ export function createMoney(h) {
   }
 
   function renderExpenses() {
-    const { car, costs } = context(STATE.year);
-    $('#m-expenses').innerHTML = M.expenses.map((x) => {
+    const { car, costs } = context(monthKey());
+    const row = (x) => {
       const m = expenseMonthly(x, M.profile, car.pct);
       const pro = x.car ? `voiture, ${FR(car.pct, 0)} % pro` : Number(x.pro) ? `${FR(x.pro, 0)} % pro` : 'privé';
       return `<button type="button" class="row !px-0 w-full text-left hover:bg-zinc-50" data-expense="${esc(x.id)}">
-        <span class="flex-1 min-w-0"><span class="block truncate text-sm">${esc(x.name)}</span><span class="block text-xs text-zinc-500">${pro}${m.vatBack ? ` · TVA récupérable ${EUR(m.vatBack)}` : ''}${x.period === 'month' ? '' : ` · ${EUR(x.amount)} ${PERIODS[x.period]}`}</span></span>
+        <span class="flex-1 min-w-0"><span class="block truncate text-sm">${esc(x.name)}</span><span class="block text-xs text-zinc-500">${pro}${m.vatBack ? ` · TVA récupérable ${EUR(m.vatBack)}` : ''}${x.period === 'month' ? '' : x.period === 'once' ? ` · ${day(x.day)}` : ` · ${EUR(x.amount)} ${PERIODS[x.period]}`}</span></span>
         <span class="text-sm font-medium tabular-nums">${EUR(m.paid)}</span></button>`;
-    }).join('') + (M.expenses.length ? line('Total par mois', EUR(costs.paid), '', 'text-sm font-semibold') : '');
-    const left = EXPENSE_TYPES.filter((t) => !M.expenses.some((x) => expenseType(x.name) === t));
+    };
+    const once = M.expenses.filter((x) => x.period === 'once' && x.day.startsWith(monthKey())).sort((a, b) => a.day.localeCompare(b.day));
+    const month = `${MONTHS[STATE.month].toLowerCase()} ${STATE.year}`;
+    $('#m-expenses').innerHTML = M.expenses.filter((x) => x.period !== 'once').map(row).join('')
+      + `<h3 class="text-sm font-medium mt-4">Ponctuels · ${month}</h3>${once.length ? once.map(row).join('') : '<p class="text-sm text-zinc-500 py-2">Aucun ce mois.</p>'}`
+      + (M.expenses.length ? line(`Total de ${month}`.replace(/ de ([ao])/, ' d\'$1'), EUR(costs.paid), '', 'text-sm font-semibold') : '');
+    const left = EXPENSE_TYPES.filter((t) => !t.once && !M.expenses.some((x) => expenseType(x.name) === t));
     $('#m-suggest').innerHTML = left.map((t) => `<button type="button" class="chip !h-8 px-3 text-xs" data-suggest="${esc(t.name)}">+ ${esc(t.name)}</button>`).join('');
     $$('[data-expense]').forEach((b) => b.addEventListener('click', () => openExpense(M.expenses.find((x) => x.id === b.dataset.expense))));
     $$('[data-suggest]').forEach((b) => b.addEventListener('click', () => {
@@ -188,7 +194,7 @@ export function createMoney(h) {
   }
 
   function renderTrips() {
-    const { car } = context(STATE.year);
+    const { car } = context(monthKey());
     const year = M.trips.filter((t) => t.day.startsWith(String(STATE.year)));
     const list = year.filter((t) => t.day.startsWith(monthKey()));
     const total = (l) => l.reduce((s, t) => s + t.km, 0);
@@ -204,10 +210,10 @@ export function createMoney(h) {
   }
 
   function renderYear() {
-    const ctx = context(STATE.year), y = ctx.at();
+    const ctx = context(monthKey()), y = ctx.at();
     $('#m-year').innerHTML = `<div class="text-sm">
       ${line('Chiffre d\'affaires HTVA', EUR(y.revenue, 0), M.profile.revenue ? 'Votre prévision' : 'Estimé depuis vos prestations Kopek')}
-      ${line('Frais déductibles', `− ${EUR(ctx.costs.deductible * 12, 0)}`)}${line('Cotisations sociales', EUR(y.social, 0))}${line('Impôts', EUR(y.tax, 0), `Barème des revenus ${ctx.scale.year}`)}</div>`;
+      ${line('Frais déductibles', `− ${EUR(ctx.costs.deductibleYear, 0)}`)}${line('Cotisations sociales', EUR(y.social, 0))}${line('Impôts', EUR(y.tax, 0), `Barème des revenus ${ctx.scale.year}`)}</div>`;
   }
 
   function render() {
@@ -226,11 +232,14 @@ export function createMoney(h) {
     $('#x-name').value = x.name || ''; $('#x-amount').value = amountInput(x.amount); $('#x-period').value = x.period || 'month';
     $('#x-vat').value = String(x.vatRate ?? 21); $('#x-pro').value = amountInput(x.pro); $('#x-car').checked = !!x.car;
     $('#x-delete').classList.toggle('hidden', !x.id); $('#x-error').classList.add('hidden');
+    // Par défaut dans le mois affiché, pour apparaître là où on l'ajoute.
+    $('#x-day').value = x.day || (today().startsWith(monthKey()) ? today() : `${monthKey()}-01`);
     refreshExpense();
     openModal('#expense-modal', x.name ? '#x-amount' : '#x-name');
   }
   function refreshExpense() {
     $('#x-pro-box').classList.toggle('hidden', $('#x-car').checked);
+    $('#x-day-box').classList.toggle('hidden', $('#x-period').value !== 'once');
     const t = expenseType($('#x-name').value);
     const why = !$('#x-car').checked && t && !t.car ? `Proposé : ${t.pro} %. ${t.why}` : '';
     $('#x-pro-why').textContent = why;
@@ -254,7 +263,9 @@ export function createMoney(h) {
     if (!$('#x-name').value.trim()) return fail('#x-error', 'Donnez un nom à ce frais.');
     if (!(amount > 0)) return fail('#x-error', 'Indiquez le montant payé, TVA comprise.');
     if (!(pro >= 0 && pro <= 100)) return fail('#x-error', 'Indiquez la part professionnelle, de 0 (privé) à 100.');
-    const x = { id: M.editing || `x${Date.now().toString(36)}`, name: $('#x-name').value.trim(), amount, period: $('#x-period').value, vatRate: Number($('#x-vat').value), pro, car };
+    const period = $('#x-period').value;
+    if (period === 'once' && !$('#x-day').value) return fail('#x-error', 'Indiquez la date du paiement.');
+    const x = { id: M.editing || `x${Date.now().toString(36)}`, name: $('#x-name').value.trim(), amount, period, day: period === 'once' ? $('#x-day').value : '', vatRate: Number($('#x-vat').value), pro, car };
     saveFinance({ expenses: M.editing ? M.expenses.map((o) => (o.id === x.id ? x : o)) : [...M.expenses, x] });
     closeModals(); toast('Frais enregistré');
   }
@@ -315,6 +326,8 @@ export function createMoney(h) {
     $('#m-profile').addEventListener('click', openProfile);
     $('#m-meter').addEventListener('click', openProfile);
     $('#x-name').addEventListener('input', suggestFromName);
+    $('#x-period').addEventListener('change', refreshExpense);
+    $('#m-add-once').addEventListener('click', () => openExpense({ period: 'once' }));
     for (const id of ['#x-pro', '#x-vat', '#x-car']) $(id).addEventListener('input', () => { M.touched = true; refreshExpense(); });
     $('#expense-form').addEventListener('submit', submitExpense);
     $('#profile-form').addEventListener('submit', submitProfile);

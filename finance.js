@@ -81,9 +81,9 @@ export function carUsage(profile, trips) {
   return { pct: 0, source: 'none', proKm, totalKm: null };
 }
 
-/** Détail mensuel d'un frais : payé TVAC, TVA récupérable, part déductible. */
+/** Détail d'un frais, par mois (ou en entier s'il est ponctuel) : payé TVAC, TVA récupérable, part déductible. */
 export function expenseMonthly(x, profile, carPct) {
-  const paid = (Number(x.amount) || 0) * (PER_YEAR[x.period] || 12) / 12;
+  const paid = (Number(x.amount) || 0) * (x.period === 'once' ? 1 : (PER_YEAR[x.period] || 12) / 12);
   const rate = Number(x.vatRate) || 0;
   const pro = clamp(x.car ? carPct : Number(x.pro) || 0, 0, 100) / 100;
   const vat = paid - paid / (1 + rate / 100);
@@ -94,10 +94,20 @@ export function expenseMonthly(x, profile, carPct) {
   const deductible = proCost * (x.car ? clamp(Number(profile.carDeduct) || 0, 0, 100) / 100 : 1);
   return { paid, vatBack, deductible };
 }
-export function monthlyExpenses(expenses, profile, carPct) {
+/**
+ * Frais du mois `month` (AAAA-MM) : récurrents, plus les ponctuels datés de ce
+ * mois. `deductibleYear` couvre l'année entière, ponctuels de l'année compris.
+ */
+export function monthlyExpenses(expenses, profile, carPct, month = '') {
   // Un frais au moins en partie professionnel est payé depuis le compte pro.
-  const t = { paid: 0, vatBack: 0, deductible: 0, pro: 0, priv: 0 };
-  for (const x of expenses) { const m = expenseMonthly(x, profile, carPct); t.paid += m.paid; t.vatBack += m.vatBack; t.deductible += m.deductible; t[x.car || Number(x.pro) > 0 ? 'pro' : 'priv'] += m.paid; }
+  const t = { paid: 0, vatBack: 0, deductible: 0, pro: 0, priv: 0, deductibleYear: 0 };
+  for (const x of expenses) {
+    const m = expenseMonthly(x, profile, carPct), once = x.period === 'once', day = x.day || '';
+    if (!once) t.deductibleYear += m.deductible * 12;
+    else if (month && day.slice(0, 4) === month.slice(0, 4)) t.deductibleYear += m.deductible;
+    if (once && (!month || day.slice(0, 7) !== month)) continue;
+    t.paid += m.paid; t.vatBack += m.vatBack; t.deductible += m.deductible; t[x.car || Number(x.pro) > 0 ? 'pro' : 'priv'] += m.paid;
+  }
   return t;
 }
 
@@ -175,6 +185,8 @@ export const EXPENSE_TYPES = [
   { name: 'RC pro', match: /\brc\b|responsabilite/, vatRate: 0, pro: 100, why: 'Assurance professionnelle, sans TVA à récupérer.' },
   { name: 'Comptable', match: /comptab|fiduciaire/, vatRate: 21, pro: 100, why: 'Entièrement professionnel.' },
   { name: 'Logiciels', match: /logiciel|abonnement|hebergement|domaine|licence|adobe|claude|chatgpt|figma|github/, vatRate: 21, pro: 100, why: 'Entièrement professionnel, si vous ne l\'utilisez que pour travailler.' },
+  { name: 'Matériel', once: true, match: /ordinateur|macbook|\bmac\b|\bpc\b|ecran|materiel|imprimante|clavier|souris|chaise/, vatRate: 21, pro: 100, why: 'Entièrement professionnel, si vous ne l\'utilisez que pour travailler. Un gros achat se déduit parfois sur plusieurs années : demandez à votre comptable.' },
+  { name: 'Formation', once: true, match: /formation|conference|seminaire/, vatRate: 21, pro: 100, why: 'Entièrement professionnel, si elle est liée à votre activité.' },
   { name: 'Électricité et chauffage', match: /electricite|chauffage|\bgaz\b|energie|mazout/, vatRate: 6, pro: 15, why: 'Part souvent admise pour un bureau à la maison.' },
   { name: 'Loyer', match: /loyer|hypotheque|hypothecaire|\bpret\b/, vatRate: 0, pro: 0, why: 'Privé par défaut. Pour un bureau à la maison, comptez sa surface divisée par celle du logement, avec l\'accord de votre comptable.' },
 ];

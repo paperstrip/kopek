@@ -87,3 +87,12 @@ test('type de frais reconnu depuis le nom', () => {
     ['Électricité', 'Électricité et chauffage'], ['Abonnement Claude', 'Logiciels'], ['Outil automatisation', undefined], ['Courses', undefined]]) assert.equal(n(s), want, s);
   for (const x of F.EXPENSE_TYPES) assert.equal(F.expenseType(x.name), x, x.name);
 });
+
+test('frais ponctuel : dans son mois seulement, une fois dans l\'année', () => {
+  const list = [{ amount: 121, period: 'month', vatRate: 21, pro: 100 }, { amount: 1210, period: 'once', day: '2026-12-10', vatRate: 21, pro: 100 }];
+  const at = (m) => F.monthlyExpenses(list, p, 0, m);
+  near(at('2026-12').paid, 1331); near(at('2026-12').vatBack, 231); near(at('2026-12').pro, 1331);
+  near(at('2026-11').paid, 121);
+  near(at('2026-11').deductibleYear, 2200); near(at('2026-12').deductibleYear, 2200);
+  near(at('2027-01').deductibleYear, 1200);
+});

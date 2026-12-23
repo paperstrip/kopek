@@ -26,7 +26,7 @@ GitHub Pages. Aucune étape de build n'est nécessaire pour la faire tourner.
   informatif, pas une facture.
 - **Argent** : pour chaque versement reçu (TVAC), ce qu'il faut mettre de côté
   pour la TVA, l'impôt et les cotisations sociales, puis ce qui reste pour vivre
-  une fois les frais fixes payés. Une projection par client (une facture par mois)
+  une fois les frais payés (fixes, ou ponctuels dans leur mois). Une projection par client (une facture par mois)
   donne la même répartition avant même la facturation ; chaque versement enregistré
   rattrape les écarts des précédents. Les km professionnels et le compteur donnent la
   part professionnelle de la voiture. C'est une estimation pour un indépendant

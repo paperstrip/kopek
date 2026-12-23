@@ -9,7 +9,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-23-03';
+  window.KOPEK_VERSION = '2026-12-23-04';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -29,7 +29,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-23-03">
+<link rel="stylesheet" href="./styles.css?v=2026-12-23-04">
 </head>
 <body class="min-h-screen bg-zinc-50 text-zinc-900 font-sans antialiased">
 
@@ -288,7 +288,7 @@
           <h3 class="text-sm font-medium mt-4">Versements</h3><div id="m-receipts"></div>
         </section>
         <section class="panel p-5">
-          <div class="flex items-center justify-between mb-1"><h2 class="font-semibold">Mes frais fixes</h2><button id="m-add-expense" class="btn btn-ghost"><span data-icon="plus"></span>Ajouter</button></div>
+          <div class="flex items-center justify-between mb-1"><h2 class="font-semibold">Mes frais</h2><div class="flex"><button id="m-add-expense" class="btn btn-ghost"><span data-icon="plus"></span>Fixe</button><button id="m-add-once" class="btn btn-ghost"><span data-icon="plus"></span>Ponctuel</button></div></div>
           <div id="m-expenses"></div><div id="m-suggest" class="flex flex-wrap gap-2 mt-3"></div>
         </section>
         <section class="panel p-5">
@@ -315,7 +315,8 @@
     <div class="modal-body space-y-4">
       <div><label for="x-name" class="field-label">Nom</label><input id="x-name" class="field" type="text" autocomplete="off" placeholder="ex. Internet maison + télévision" /></div>
       <div class="grid grid-cols-2 gap-3"><div><label for="x-amount" class="field-label">Montant TVAC (€)</label><input id="x-amount" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div>
-        <div><label for="x-period" class="field-label">Payé</label><select id="x-period" class="field"><option value="month">par mois</option><option value="quarter">par trimestre</option><option value="year">par an</option></select></div>
+        <div><label for="x-period" class="field-label">Payé</label><select id="x-period" class="field"><option value="month">par mois</option><option value="quarter">par trimestre</option><option value="year">par an</option><option value="once">une seule fois</option></select></div>
+        <div id="x-day-box" class="hidden col-span-2"><label for="x-day" class="field-label">Payé le</label><input id="x-day" class="field" type="date" /></div>
         <div><label for="x-vat" class="field-label">TVA comprise</label><select id="x-vat" class="field"><option value="21">21 %</option><option value="12">12 %</option><option value="6">6 %</option><option value="0">0 %</option></select></div>
         <div id="x-pro-box"><div><label for="x-pro" class="field-label">Part professionnelle (%)</label><input id="x-pro" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="0 = privé" /></div></div></div>
       <p id="x-pro-why" class="hidden text-xs text-zinc-600"></p>
@@ -562,7 +563,7 @@
 
 <div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-23-03"></script>
-<script type="module" src="./app.js?v=2026-12-23-03"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-23-04"></script>
+<script type="module" src="./app.js?v=2026-12-23-04"></script>
 </body>
 </html>
