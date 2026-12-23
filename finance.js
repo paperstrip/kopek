@@ -32,9 +32,9 @@ export const DEFAULT_PROFILE = {
   children: 0,
   communal: 8,                // additionnels communaux, en %
   socialFee: 4,               // frais de gestion de la caisse, en % des cotisations
-  carPro: null,               // part pro estimée de la voiture (%), sans relevé de compteur
+  carPro: null,               // part pro estimée de la voiture (%), si les km totaux sont inconnus
   carDeduct: 50,              // part déductible fiscalement de la voiture (%), selon CO2
-  carStart: null, carStartDate: '', carNow: null, carNowDate: '',
+  carMonths: {},              // km roulés au total, par mois : { 'AAAA-MM': km }
 };
 export const withDefaults = (p) => ({ ...DEFAULT_PROFILE, ...(p || {}) });
 
@@ -70,13 +70,21 @@ export function socialContributions(net, profile, scale) {
   return due * (1 + (Number(profile.socialFee) || 0) / 100);
 }
 
-/** Part professionnelle de la voiture : { pct, source, proKm, totalKm } (pct de 0 à 100). */
-export function carUsage(profile, trips) {
-  const start = Number(profile.carStart), now = Number(profile.carNow);
-  const hasMeter = profile.carStart != null && profile.carNow != null && profile.carStartDate && profile.carNowDate && now > start;
-  const inside = hasMeter ? trips.filter((t) => t.day >= profile.carStartDate && t.day <= profile.carNowDate) : trips;
-  const proKm = inside.reduce((s, t) => s + (Number(t.km) || 0), 0);
-  if (hasMeter) return { pct: clamp((proKm / (now - start)) * 100, 0, 100), source: 'km', proKm, totalKm: now - start, over: proKm > now - start };
+/**
+ * Part professionnelle de la voiture : { pct, source, proKm, totalKm } (pct de 0 à 100).
+ * Km pro / km totaux sur les mois de `year` dont le total est connu ; à défaut,
+ * sur les mois connus des autres années, puis la part estimée.
+ */
+export function carUsage(profile, trips, year) {
+  const all = Object.entries(profile.carMonths || {}).filter(([, km]) => Number(km) > 0);
+  const own = all.filter(([m]) => m.startsWith(String(year)));
+  const months = new Map(own.length ? own : all);
+  const sum = (list) => list.reduce((s, n) => s + (Number(n) || 0), 0);
+  if (months.size) {
+    const totalKm = sum([...months.values()]), proKm = sum(trips.filter((t) => months.has(t.day.slice(0, 7))).map((t) => t.km));
+    return { pct: clamp((proKm / totalKm) * 100, 0, 100), source: 'km', proKm, totalKm, months: months.size };
+  }
+  const proKm = sum(trips.map((t) => t.km));
   if (profile.carPro != null) return { pct: clamp(Number(profile.carPro), 0, 100), source: 'estimate', proKm, totalKm: null };
   return { pct: 0, source: 'none', proKm, totalKm: null };
 }

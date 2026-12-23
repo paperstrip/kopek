@@ -292,10 +292,16 @@
           <div id="m-expenses"></div><div id="m-suggest" class="flex flex-wrap gap-2 mt-3"></div>
         </section>
         <section class="panel p-5">
-          <div class="flex items-center justify-between mb-3"><h2 class="font-semibold">Kilomètres professionnels</h2><button id="m-meter" class="btn btn-ghost">Compteur</button></div>
-          <dl id="m-km" class="grid grid-cols-3 gap-2 text-sm"></dl><p id="m-km-note" class="text-xs text-zinc-500 mt-2"></p>
-          <form id="t-form" class="grid grid-cols-2 sm:grid-cols-[8.5rem_5rem_1fr_auto] gap-2 mt-3" novalidate>
-            <input id="t-day" type="date" class="field" aria-label="Date du trajet" /><input id="t-km" class="field" type="text" inputmode="decimal" placeholder="km" aria-label="Kilomètres" />
+          <h2 id="m-km-title" class="font-semibold mb-3">Voiture</h2>
+          <div class="grid grid-cols-2 gap-x-3 gap-y-3 items-end">
+            <div><div class="field-label">Km professionnels</div><div id="m-km-pro" class="h-10 flex items-center text-lg font-semibold tabular-nums"></div></div>
+            <div><label for="m-km-total" class="field-label">Km roulés au total</label><input id="m-km-total" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="ex. 1800" /></div>
+          </div>
+          <div class="flex items-center justify-between rounded-xl bg-zinc-50 px-4 py-3 mt-3"><span class="text-sm font-medium">Part professionnelle</span><span id="m-km-share" class="text-xl font-semibold tabular-nums"></span></div>
+          <p id="m-km-note" class="text-xs text-zinc-500 mt-2"></p>
+          <h3 class="text-sm font-medium mt-5">Ajouter des km professionnels</h3>
+          <form id="t-form" class="grid grid-cols-2 sm:grid-cols-[8.5rem_5rem_1fr_auto] gap-2 mt-2" novalidate>
+            <input id="t-day" type="date" class="field" aria-label="Date du trajet" /><input id="t-km" class="field" type="text" inputmode="decimal" placeholder="km" aria-label="Kilomètres professionnels" />
             <input id="t-purpose" class="field col-span-2 sm:col-span-1" type="text" placeholder="Trajet et motif" aria-label="Trajet et motif" /><button class="btn btn-secondary h-10 justify-center col-span-2 sm:col-span-1">Ajouter</button>
           </form><div id="m-trips" class="mt-2"></div>
         </section>
@@ -337,9 +343,7 @@
         <div><label for="p-other" class="field-label">Autres revenus imposables par an (€)</label><input id="p-other" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /><p class="text-xs text-zinc-500 mt-1">Salaire, par exemple.</p></div>
         <div><label for="p-children" class="field-label">Enfants à charge</label><input id="p-children" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div><div><label for="p-communal" class="field-label">Taxe communale (%)</label><input id="p-communal" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div>
         <div><label for="p-fee" class="field-label">Frais de caisse sociale (%)</label><input id="p-fee" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div><div><label for="p-cardeduct" class="field-label">Voiture : part déductible (%)</label><input id="p-cardeduct" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /><p class="text-xs text-zinc-500 mt-1">Selon le CO₂ et la date de commande : à demander à votre comptable.</p></div></div>
-      <h4 class="font-medium text-sm pt-2">Compteur de la voiture</h4>
-      <div class="grid grid-cols-2 gap-3"><div><label for="p-km0" class="field-label">Premier relevé (km)</label><input id="p-km0" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div><div><label for="p-day0" class="field-label">Date</label><input id="p-day0" class="field" type="date" /></div><div><label for="p-km1" class="field-label">Dernier relevé (km)</label><input id="p-km1" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div><div><label for="p-day1" class="field-label">Date</label><input id="p-day1" class="field" type="date" /></div>
-        <div class="col-span-2"><div><label for="p-carpro" class="field-label">Sans relevés : part professionnelle estimée (%)</label><input id="p-carpro" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div></div></div><div id="p-error" class="hidden notice notice-danger"></div></div>
+      <div><label for="p-carpro" class="field-label">Voiture : part professionnelle estimée (%)</label><input id="p-carpro" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="Seulement si vous ne connaissez pas vos km totaux" /></div><div id="p-error" class="hidden notice notice-danger"></div></div>
     <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>Annuler</button><button type="submit" class="btn btn-primary">Enregistrer</button></div>
   </form>
 </div>

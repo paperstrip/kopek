@@ -38,14 +38,17 @@ test('versement : la somme des parts égale le montant ; 12 mois couvrent l\'ann
   assert.ok(F.splitReceipt(121, 21, F.yearEstimate({ revenue: 100, deductible: 0, profile: p, scale: s })).left >= 0);
 });
 test('voiture : part pro selon les km, TVA plafonnée à 50 %', () => {
-  const prof = F.withDefaults({ carStart: 1000, carStartDate: '2026-01-01', carNow: 11000, carNowDate: '2026-06-30', carDeduct: 50 });
+  const prof = F.withDefaults({ carMonths: { '2026-02': 4000, '2026-03': 6000, '2025-12': 1000 }, carDeduct: 50 });
   const trips = [{ day: '2026-02-01', km: 6000 }, { day: '2026-08-01', km: 999 }, { day: '2025-12-31', km: 999 }];
-  const u = F.carUsage(prof, trips);
+  const u = F.carUsage(prof, trips, 2026);
   assert.equal(u.pct, 60); assert.equal(u.source, 'km');
   const m = F.expenseMonthly({ amount: 605, period: 'month', vatRate: 21, car: true }, prof, u.pct);
   near(m.vatBack, 52.5); near(m.deductible, (363 - 52.5) * .5);
-  assert.equal(F.carUsage(F.withDefaults(), trips).pct, 0);
-  assert.equal(F.carUsage({ ...prof, carNow: 2000 }, trips).pct, 100);
+  near(F.carUsage(prof, trips, 2025).pct, 99.9);
+  assert.equal(F.carUsage(prof, trips, 2027).totalKm, 11000);
+  assert.equal(F.carUsage(F.withDefaults(), trips, 2026).pct, 0);
+  assert.equal(F.carUsage(F.withDefaults({ carPro: 70 }), trips, 2026).pct, 70);
+  assert.equal(F.carUsage(F.withDefaults({ carMonths: { '2026-02': 100 } }), trips, 2026).pct, 100);
 });
 test('frais : périodicité et part professionnelle', () => {
   const m = F.expenseMonthly({ amount: 363, period: 'quarter', vatRate: 21, pro: 50 }, p, 0);

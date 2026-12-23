@@ -48,7 +48,7 @@ export function createMoney(h) {
   function context(month) {
     const year = Number(month.slice(0, 4));
     const scale = scaleFor(year);
-    const car = carUsage(M.profile, M.trips);
+    const car = carUsage(M.profile, M.trips, year);
     const costs = monthlyExpenses(M.expenses, M.profile, car.pct, month);
     const auto = h.yearlyRevenue();
     const planned = M.profile.revenue || auto;
@@ -174,7 +174,7 @@ export function createMoney(h) {
     const { car, costs } = context(monthKey());
     const row = (x) => {
       const m = expenseMonthly(x, M.profile, car.pct);
-      const pro = x.car ? `voiture, ${FR(car.pct, 0)} % pro` : Number(x.pro) ? `${FR(x.pro, 0)} % pro` : 'privé';
+      const pro = x.car ? (car.source === 'none' ? 'voiture, km totaux à indiquer' : `voiture, ${FR(car.pct, 0)} % pro`) : Number(x.pro) ? `${FR(x.pro, 0)} % pro` : 'privé';
       return `<button type="button" class="row !px-0 w-full text-left hover:bg-zinc-50" data-expense="${esc(x.id)}">
         <span class="flex-1 min-w-0"><span class="block truncate text-sm">${esc(x.name)}</span><span class="block text-xs text-zinc-500">${pro}${m.vatBack ? ` · TVA récupérable ${EUR(m.vatBack)}` : ''}${x.period === 'month' ? '' : x.period === 'once' ? ` · ${day(x.day)}` : ` · ${EUR(x.amount)} ${PERIODS[x.period]}`}</span></span>
         <span class="text-sm font-medium tabular-nums">${EUR(m.paid)}</span></button>`;
@@ -195,15 +195,16 @@ export function createMoney(h) {
 
   function renderTrips() {
     const { car } = context(monthKey());
-    const year = M.trips.filter((t) => t.day.startsWith(String(STATE.year)));
-    const list = year.filter((t) => t.day.startsWith(monthKey()));
-    const total = (l) => l.reduce((s, t) => s + t.km, 0);
-    $('#m-km').innerHTML = `<div class="stat"><dt>Ce mois</dt><dd>${FR(total(list), 0)} km</dd></div><div class="stat"><dt>En ${STATE.year}</dt><dd>${FR(total(year), 0)} km</dd></div>
-      <div class="stat"><dt>Usage pro</dt><dd>${car.source === 'none' ? 'À définir' : `${FR(car.pct, 0)} %`}</dd></div>`;
-    $('#m-km-note').textContent = car.over ? 'Vos km professionnels dépassent le total du compteur : vérifiez les relevés.'
-      : car.source === 'km' ? `${FR(car.proKm, 0)} km pro sur ${FR(car.totalKm, 0)} km au compteur.`
-        : car.source === 'estimate' ? 'Part estimée. Encodez deux relevés de compteur pour la calculer.'
-          : 'Encodez deux relevés de compteur (ou une estimation) : la part professionnelle de la voiture en dépend.';
+    const list = M.trips.filter((t) => t.day.startsWith(monthKey()));
+    const pro = list.reduce((s, t) => s + t.km, 0), all = Number(M.profile.carMonths[monthKey()]) || 0;
+    $('#m-km-title').textContent = `Voiture · ${MONTHS[STATE.month].toLowerCase()} ${STATE.year}`;
+    $('#m-km-pro').textContent = `${FR(pro, pro % 1 ? 1 : 0)} km`;
+    if (document.activeElement !== $('#m-km-total')) $('#m-km-total').value = amountInput(all || '');
+    $('#m-km-share').textContent = all ? `${FR(Math.min(100, pro / all * 100), 0)} %` : '—';
+    $('#m-km-note').textContent = all && pro > all ? 'Vos km professionnels dépassent les km totaux : vérifiez les deux chiffres.'
+      : car.source === 'km' ? `Vos frais de voiture comptent pour ${FR(car.pct, 0)} % professionnels${car.months > 1 ? `, sur ${car.months} mois connus` : ''}.${all ? '' : ' Ajoutez les km totaux de ce mois pour affiner.'}`
+        : car.source === 'estimate' ? `En attendant vos km totaux, Kopek utilise votre estimation : ${FR(car.pct, 0)} %.`
+          : 'Indiquez tous les km roulés ce mois, privé compris : Kopek en déduit la part professionnelle du leasing et des autres frais de voiture.';
     $('#m-trips').innerHTML = list.map((t) => `<div class="row !px-0 !py-2" data-trip="${esc(t.id)}"><div class="flex-1 min-w-0 text-sm truncate">${esc(t.purpose)}<span class="text-xs text-zinc-500"> · ${day(t.day)}</span></div>
       <div class="text-sm tabular-nums">${FR(t.km, t.km % 1 ? 1 : 0)} km</div><button class="btn-icon-sm hover:text-red-600" data-del aria-label="Supprimer">${icon('trash')}</button></div>`).join('');
     $$('[data-trip]').forEach((row) => $('[data-del]', row).addEventListener('click', () => remove('kopek_trips', M.trips.find((t) => t.id === row.dataset.trip), 'Trajet')));
@@ -270,13 +271,12 @@ export function createMoney(h) {
     closeModals(); toast('Frais enregistré');
   }
 
-  const NUMS = { 'p-revenue': 'revenue', 'p-other': 'otherIncome', 'p-children': 'children', 'p-communal': 'communal', 'p-fee': 'socialFee', 'p-carpro': 'carPro', 'p-cardeduct': 'carDeduct', 'p-km0': 'carStart', 'p-km1': 'carNow' };
-  const NULLABLE = ['revenue', 'carPro', 'carStart', 'carNow'];
+  const NUMS = { 'p-revenue': 'revenue', 'p-other': 'otherIncome', 'p-children': 'children', 'p-communal': 'communal', 'p-fee': 'socialFee', 'p-carpro': 'carPro', 'p-cardeduct': 'carDeduct' };
+  const NULLABLE = ['revenue', 'carPro'];
   function openProfile() {
     const p = M.profile;
     $('#p-status').value = p.status;
     for (const [id, k] of Object.entries(NUMS)) $(`#${id}`).value = amountInput(p[k]);
-    $('#p-day0').value = p.carStartDate; $('#p-day1').value = p.carNowDate;
     const auto = h.yearlyRevenue();
     $('#p-revenue').placeholder = auto ? `Automatique : ${FR(auto, 0)}` : 'ex. 45000';
     $('#p-error').classList.add('hidden');
@@ -284,14 +284,13 @@ export function createMoney(h) {
   }
   function submitProfile(ev) {
     ev.preventDefault();
-    const p = { ...M.profile, status: $('#p-status').value, carStartDate: $('#p-day0').value, carNowDate: $('#p-day1').value };
+    const p = { ...M.profile, status: $('#p-status').value };
     for (const [id, k] of Object.entries(NUMS)) {
       const raw = $(`#${id}`).value.trim(), n = parseAmount(raw);
       if (raw && !(n >= 0)) return fail('#p-error', `Nombre illisible : « ${raw} ».`);
       p[k] = raw ? n : NULLABLE.includes(k) ? null : 0;
     }
     if ([p.carPro, p.carDeduct, p.communal].some((n) => n > 100)) return fail('#p-error', 'Un pourcentage ne peut pas dépasser 100.');
-    if (p.carStart != null && p.carNow != null && (!p.carStartDate || !p.carNowDate || p.carNow <= p.carStart || p.carNowDate < p.carStartDate)) return fail('#p-error', 'Compteur : indiquez les deux dates, et un second relevé plus élevé et plus récent.');
     saveFinance({ profile: p });
     closeModals(); toast('Situation enregistrée');
   }
@@ -324,7 +323,13 @@ export function createMoney(h) {
     $('#m-next').addEventListener('click', () => h.shiftMonth(1));
     $('#m-add-expense').addEventListener('click', () => openExpense());
     $('#m-profile').addEventListener('click', openProfile);
-    $('#m-meter').addEventListener('click', openProfile);
+    $('#m-km-total').addEventListener('change', () => {
+      const raw = $('#m-km-total').value.trim(), km = parseAmount(raw), carMonths = { ...M.profile.carMonths };
+      if (raw && !(km >= 0)) { toast('Nombre de kilomètres illisible'); return; }
+      if (km > 0) carMonths[monthKey()] = km; else delete carMonths[monthKey()];
+      saveFinance({ profile: { ...M.profile, carMonths } });
+      toast('Kilomètres enregistrés');
+    });
     $('#x-name').addEventListener('input', suggestFromName);
     $('#x-period').addEventListener('change', refreshExpense);
     $('#m-add-once').addEventListener('click', () => openExpense({ period: 'once' }));

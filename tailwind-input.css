@@ -26,6 +26,9 @@
 
   /* 16 px minimum : en dessous, Safari iOS zoome à chaque focus. */
   .field { @apply block w-full h-10 px-3 rounded-lg border border-zinc-300 bg-white text-base sm:text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition; }
+  /* iOS donne aux dates une largeur propre et centre leur texte : sans ceci, elles débordent. */
+  .field[type="date"] { @apply min-w-0 max-w-full; -webkit-appearance: none; appearance: none; line-height: 2.375rem; }
+  .field[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
   .field-sm { @apply h-9; }
   .field:disabled { @apply bg-zinc-50 text-zinc-500; }
   .field-label { @apply block text-sm font-medium text-zinc-700 mb-1.5; }
