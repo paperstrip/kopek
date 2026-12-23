@@ -320,10 +320,13 @@
     <div class="modal-head"><h3 id="x-title" class="font-semibold">Nouveau frais</h3><button type="button" class="btn-icon" data-close aria-label="Fermer"><span data-icon="x"></span></button></div>
     <div class="modal-body space-y-4">
       <div><label for="x-name" class="field-label">Nom</label><input id="x-name" class="field" type="text" autocomplete="off" placeholder="ex. Internet maison + télévision" /></div>
-      <div class="grid grid-cols-2 gap-3"><div><label for="x-amount" class="field-label">Montant TVAC (€)</label><input id="x-amount" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="" /></div>
+      <div class="grid grid-cols-2 gap-3"><div><label for="x-amount" class="field-label">Montant (€)</label><input id="x-amount" class="field" type="text" inputmode="decimal" autocomplete="off" /></div>
+        <div><label for="x-basis" class="field-label">Ce montant est</label><select id="x-basis" class="field"><option value="tvac">TVA comprise</option><option value="htva">hors TVA</option></select></div>
+        <p id="x-gross" class="hidden col-span-2 text-sm font-medium"></p>
         <div><label for="x-period" class="field-label">Payé</label><select id="x-period" class="field"><option value="month">par mois</option><option value="quarter">par trimestre</option><option value="year">par an</option><option value="once">une seule fois</option></select></div>
+        <div id="x-due-box"><label for="x-due" class="field-label">Débité le <span class="text-zinc-500 font-normal">(jour du mois)</span></label><input id="x-due" class="field" type="text" inputmode="numeric" autocomplete="off" placeholder="ex. 20" /></div>
         <div id="x-day-box" class="hidden col-span-2"><label for="x-day" class="field-label">Payé le</label><input id="x-day" class="field" type="date" /></div>
-        <div><label for="x-vat" class="field-label">TVA comprise</label><select id="x-vat" class="field"><option value="21">21 %</option><option value="12">12 %</option><option value="6">6 %</option><option value="0">0 %</option></select></div>
+        <div><label for="x-vat" class="field-label">Taux de TVA</label><select id="x-vat" class="field"><option value="21">21 %</option><option value="12">12 %</option><option value="6">6 %</option><option value="0">0 %</option></select></div>
         <div id="x-pro-box"><div><label for="x-pro" class="field-label">Part professionnelle (%)</label><input id="x-pro" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="0 = privé" /></div></div></div>
       <p id="x-pro-why" class="hidden text-xs text-zinc-600"></p>
       <label class="flex items-center gap-2 text-sm"><input id="x-car" type="checkbox" class="pick" /> Frais de voiture : la part professionnelle vient de vos kilomètres</label><div id="x-error" class="hidden notice notice-danger"></div></div>

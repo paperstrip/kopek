@@ -3,7 +3,7 @@
 // -------------------------------------------------------------
 // Les calculs sont dans finance.js. app.js fournit ses utilitaires (`h`).
 //
-// kopek_finance/{uid}  { userId, profile, expenses: [{ id, name, amount, period, day, vatRate, pro, car }] }
+// kopek_finance/{uid}  { userId, profile, expenses: [{ id, name, amount (TVAC), period, day, dueDay, vatRate, pro, car }] }
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
@@ -85,13 +85,13 @@ export function createMoney(h) {
   /** Barre de répartition et une carte par compte. `copy` : montants à copier pour les virements. */
   function accountCards(split, { copy = false, wide = false } = {}) {
     const share = (n) => (split.total > 0 ? Math.max(0, n) / split.total * 100 : 0);
-    const bar = ACCOUNTS.filter((c) => split[c.key] > 0).map((c) => `<span style="flex:${share(split[c.key])} 1 0;background:${c.color}" title="${c.name} : ${EUR(split[c.key])} (${FR(share(split[c.key]), 0)} %)"></span>`).join('');
+    const bar = ACCOUNTS.filter((c) => split[c.key] > 0).map((c) => `<span style="flex:${share(split[c.key])} 1 0;background:${c.color}" title="${c.name} : ${EUR(split[c.key])} (${FR(share(split[c.key]), 0)} € sur 100 € reçus)"></span>`).join('');
     const cards = ACCOUNTS.map((c) => {
       const n = split[c.key], out = copy && c.key !== 'fees' && n > 0;
       return `<div class="acc ${c.key === 'priv' ? `acc-priv col-span-2 ${wide ? 'lg:col-span-1' : ''}` : ''}" style="border-top-color:${c.color}" data-account="${c.key}">
-        <div class="flex items-center justify-between gap-2"><span class="font-medium text-sm">${c.name}</span><span class="text-xs text-zinc-500 tabular-nums whitespace-nowrap">${FR(share(n), 0)} %</span></div>
+        <div class="font-medium text-sm">${c.name}</div>
         <div class="acc-amount">${EUR(n)}</div>
-        <div class="text-xs text-zinc-500">${c.why}</div>
+        <div class="text-xs text-zinc-500">${c.why}</div><div class="text-xs text-zinc-500 tabular-nums">${FR(share(n), 0)} € sur 100 € reçus</div>
         ${out ? `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs mt-2" data-copy="${n.toFixed(2).replace('.', ',')}">${icon('copy')}Copier</button>` : ''}</div>`;
     }).join('');
     return `<div class="acc-bar" role="img" aria-label="Répartition entre vos comptes, détaillée ci-dessous">${bar}</div><div class="grid grid-cols-2 ${wide ? 'lg:grid-cols-5' : ''} gap-3 mt-3">${cards}</div>`;
@@ -141,6 +141,18 @@ export function createMoney(h) {
   }
 
   /** Projection : une facture par client et par mois (par compte pour Nessy). */
+  /** Réserve du compte pro : les débits tombent souvent avant le paiement des clients. */
+  function reserveBox(car) {
+    const isPro = (x) => x.car || Number(x.pro) > 0;
+    const reserve = monthlyExpenses(M.expenses, M.profile, car.pct).pro;
+    if (!reserve) return '';
+    const debits = M.expenses.filter((x) => isPro(x) && x.period === 'month' && x.dueDay).sort((a, b) => a.dueDay - b.dueDay);
+    return `<div id="m-reserve" class="mt-4 rounded-xl border border-zinc-200 px-5 py-4"><div class="text-sm font-medium">Réserve à garder sur le compte pro</div>
+      <div class="text-xl font-semibold tabular-nums mt-0.5">${EUR(reserve)}</div>
+      <p class="text-xs text-zinc-500 mt-1">Un mois de frais pro d'avance, à verser une seule fois : vos débits passent même si vos clients n'ont pas encore payé. Ensuite, la part « Compte pro » de chaque mois la reconstitue. Ce montant s'ajoute à la répartition ci-dessus.</p>
+      ${debits.length ? `<div class="mt-2">${debits.map((x) => `<div class="flex justify-between gap-3 text-sm py-1"><span class="truncate">Le ${x.dueDay} · ${esc(x.name)}</span><span class="tabular-nums whitespace-nowrap">${EUR(x.amount)}</span></div>`).join('')}</div>` : ''}</div>`;
+  }
+
   function renderPlan() {
     const forecast = M.mode === 'forecast';
     $('#m-period').textContent = `${MONTHS[STATE.month]} ${STATE.year}`;
@@ -158,6 +170,7 @@ export function createMoney(h) {
     $('#m-plan').innerHTML = `<div class="mt-3 mb-4"><div class="text-sm text-zinc-500">${forecast ? 'Vous devriez recevoir' : 'À recevoir pour ce qui est encodé'}</div>
         <div class="text-3xl font-semibold tabular-nums">${EUR(t.total)}</div><div class="text-xs text-zinc-500">TVA comprise · ${EUR(t.excl)} HTVA · ${plan.rows.length} facture${plan.rows.length > 1 ? 's' : ''}</div></div>
       ${accountCards(t, { wide: true })}
+      ${reserveBox(ctx.car)}
       ${lifeBox('m-plan-live', `Pour vivre avec ${label}, une fois tout payé`, plan.live, `${EUR(t.priv)} sur le compte privé − ${EUR(ctx.costs.priv)} de frais privés`)}
       <h3 class="font-medium text-sm mt-6">Détail par client</h3>${detail}`;
     $$('[data-got]').forEach((b) => b.addEventListener('click', () => {
@@ -176,7 +189,7 @@ export function createMoney(h) {
       const m = expenseMonthly(x, M.profile, car.pct);
       const pro = x.car ? (car.source === 'none' ? 'voiture, km totaux à indiquer' : `voiture, ${FR(car.pct, 0)} % pro`) : Number(x.pro) ? `${FR(x.pro, 0)} % pro` : 'privé';
       return `<button type="button" class="row !px-0 w-full text-left hover:bg-zinc-50" data-expense="${esc(x.id)}">
-        <span class="flex-1 min-w-0"><span class="block truncate text-sm">${esc(x.name)}</span><span class="block text-xs text-zinc-500">${pro}${m.vatBack ? ` · TVA récupérable ${EUR(m.vatBack)}` : ''}${x.period === 'month' ? '' : x.period === 'once' ? ` · ${day(x.day)}` : ` · ${EUR(x.amount)} ${PERIODS[x.period]}`}</span></span>
+        <span class="flex-1 min-w-0"><span class="block truncate text-sm">${esc(x.name)}</span><span class="block text-xs text-zinc-500">${pro}${m.vatBack ? ` · TVA récupérable ${EUR(m.vatBack)}` : ''}${x.period === 'month' ? (x.dueDay ? ` · débité le ${x.dueDay}` : '') : x.period === 'once' ? ` · ${day(x.day)}` : ` · ${EUR(x.amount)} ${PERIODS[x.period]}`}</span></span>
         <span class="text-sm font-medium tabular-nums">${EUR(m.paid)}</span></button>`;
     };
     const once = M.expenses.filter((x) => x.period === 'once' && x.day.startsWith(monthKey())).sort((a, b) => a.day.localeCompare(b.day));
@@ -232,15 +245,21 @@ export function createMoney(h) {
     $('#x-title').textContent = x.id ? 'Modifier le frais' : 'Nouveau frais';
     $('#x-name').value = x.name || ''; $('#x-amount').value = amountInput(x.amount); $('#x-period').value = x.period || 'month';
     $('#x-vat').value = String(x.vatRate ?? 21); $('#x-pro').value = amountInput(x.pro); $('#x-car').checked = !!x.car;
+    $('#x-basis').value = 'tvac'; $('#x-due').value = x.dueDay || '';
     $('#x-delete').classList.toggle('hidden', !x.id); $('#x-error').classList.add('hidden');
     // Par défaut dans le mois affiché, pour apparaître là où on l'ajoute.
     $('#x-day').value = x.day || (today().startsWith(monthKey()) ? today() : `${monthKey()}-01`);
     refreshExpense();
     openModal('#expense-modal', x.name ? '#x-amount' : '#x-name');
   }
+  const gross = (n) => ($('#x-basis').value === 'htva' ? Math.round(n * (100 + Number($('#x-vat').value))) / 100 : n);
   function refreshExpense() {
     $('#x-pro-box').classList.toggle('hidden', $('#x-car').checked);
     $('#x-day-box').classList.toggle('hidden', $('#x-period').value !== 'once');
+    $('#x-due-box').classList.toggle('hidden', $('#x-period').value !== 'month');
+    const typed = parseAmount($('#x-amount').value), net = $('#x-basis').value === 'htva';
+    $('#x-gross').textContent = net && typed > 0 ? `Montant débité : ${EUR(gross(typed))} TVA comprise.` : '';
+    $('#x-gross').classList.toggle('hidden', !(net && typed > 0));
     const t = expenseType($('#x-name').value);
     const why = !$('#x-car').checked && t && !t.car ? `Proposé : ${t.pro} %. ${t.why}` : '';
     $('#x-pro-why').textContent = why;
@@ -262,11 +281,13 @@ export function createMoney(h) {
     ev.preventDefault();
     const amount = parseAmount($('#x-amount').value), car = $('#x-car').checked, pro = car ? 0 : parseAmount($('#x-pro').value);
     if (!$('#x-name').value.trim()) return fail('#x-error', 'Donnez un nom à ce frais.');
-    if (!(amount > 0)) return fail('#x-error', 'Indiquez le montant payé, TVA comprise.');
+    if (!(amount > 0)) return fail('#x-error', 'Indiquez le montant payé.');
     if (!(pro >= 0 && pro <= 100)) return fail('#x-error', 'Indiquez la part professionnelle, de 0 (privé) à 100.');
     const period = $('#x-period').value;
     if (period === 'once' && !$('#x-day').value) return fail('#x-error', 'Indiquez la date du paiement.');
-    const x = { id: M.editing || `x${Date.now().toString(36)}`, name: $('#x-name').value.trim(), amount, period, day: period === 'once' ? $('#x-day').value : '', vatRate: Number($('#x-vat').value), pro, car };
+    const due = $('#x-due').value.trim(), dueDay = period === 'month' && due ? Number(due) : null;
+    if (dueDay != null && !(Number.isInteger(dueDay) && dueDay >= 1 && dueDay <= 31)) return fail('#x-error', 'Jour du débit : un nombre de 1 à 31.');
+    const x = { id: M.editing || `x${Date.now().toString(36)}`, name: $('#x-name').value.trim(), amount: gross(amount), period, dueDay, day: period === 'once' ? $('#x-day').value : '', vatRate: Number($('#x-vat').value), pro, car };
     saveFinance({ expenses: M.editing ? M.expenses.map((o) => (o.id === x.id ? x : o)) : [...M.expenses, x] });
     closeModals(); toast('Frais enregistré');
   }
@@ -331,7 +352,8 @@ export function createMoney(h) {
       toast('Kilomètres enregistrés');
     });
     $('#x-name').addEventListener('input', suggestFromName);
-    $('#x-period').addEventListener('change', refreshExpense);
+    for (const id of ['#x-period', '#x-basis']) $(id).addEventListener('change', refreshExpense);
+    $('#x-amount').addEventListener('input', refreshExpense);
     $('#m-add-once').addEventListener('click', () => openExpense({ period: 'once' }));
     for (const id of ['#x-pro', '#x-vat', '#x-car']) $(id).addEventListener('input', () => { M.touched = true; refreshExpense(); });
     $('#expense-form').addEventListener('submit', submitExpense);
