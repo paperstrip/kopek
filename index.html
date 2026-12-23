@@ -9,7 +9,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-23-09';
+  window.KOPEK_VERSION = '2026-12-23-10';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -29,7 +29,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-23-09">
+<link rel="stylesheet" href="./styles.css?v=2026-12-23-10">
 </head>
 <body class="min-h-screen bg-zinc-50 text-zinc-900 font-sans antialiased">
 
@@ -253,46 +253,32 @@
   </main>
 
   <!-- ===== Argent ===== -->
-  <main id="view-money" class="wrap py-6 space-y-6 hidden">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 class="text-lg font-semibold">Argent</h1><p class="text-sm text-zinc-500">Ce que vous mettez de côté, et ce qui reste pour vivre. Estimation, à valider avec votre comptable.</p></div>
+  <main id="view-money" class="wrap py-6 space-y-5 hidden">
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center gap-1 min-w-0">
+        <button id="m-prev" class="btn-icon" aria-label="Mois précédent"><span data-icon="chevron-left"></span></button>
+        <h1 id="m-period" class="text-lg sm:text-xl font-semibold tracking-tight px-1 truncate"></h1>
+        <button id="m-next" class="btn-icon" aria-label="Mois suivant"><span data-icon="chevron-right"></span></button>
+      </div>
       <button id="m-profile" class="btn btn-secondary">Ma situation</button>
     </div>
-    <section class="panel p-5">
-      <div class="flex flex-wrap items-center justify-between gap-3 mb-1">
-        <div class="flex items-center gap-1"><h2 class="font-semibold">Mes factures · <span id="m-period" class="lowercase"></span></h2><div class="flex"><button id="m-prev" class="btn-icon" aria-label="Mois précédent"><span data-icon="chevron-left"></span></button><button id="m-next" class="btn-icon" aria-label="Mois suivant"><span data-icon="chevron-right"></span></button></div></div>
-        <div class="segmented w-full sm:w-80"><button type="button" data-mode="forecast" role="radio">Fin de mois</button><button type="button" data-mode="actual" role="radio">Encodé à ce jour</button></div>
+    <div class="segmented !grid-cols-3 sm:w-96" role="radiogroup" aria-label="Rubriques"><button type="button" data-tab="month" role="radio">Ce mois</button><button type="button" data-tab="costs" role="radio">Frais</button><button type="button" data-tab="year" role="radio">Année</button></div>
+
+    <div data-pane="month" class="space-y-4">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div class="segmented w-full sm:w-80" role="radiogroup" aria-label="Base du calcul"><button type="button" data-mode="forecast" role="radio">Fin de mois</button><button type="button" data-mode="actual" role="radio">Encodé à ce jour</button></div>
+        <p class="text-xs text-zinc-500">« Fin de mois » prolonge votre rythme, ou reprend vos derniers mois si rien n'est encodé.</p>
       </div>
-      <p class="text-xs text-zinc-500">Une facture par client. « Fin de mois » prolonge votre rythme actuel, ou reprend vos derniers mois si rien n'est encore encodé ; un client déjà facturé garde son montant.</p>
       <div id="m-plan"></div>
-    </section>
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-      <div class="space-y-6">
-        <form id="m-form" class="panel p-5" novalidate>
-          <h2 class="font-semibold mb-3">J'ai reçu un versement</h2>
-          <div class="grid grid-cols-2 gap-3">
-            <div class="col-span-2"><label for="m-amount" class="field-label">Montant reçu, TVA comprise (€)</label><input id="m-amount" class="field !h-12 !text-lg font-semibold" type="text" inputmode="decimal" autocomplete="off" placeholder="ex. 4235" /></div>
-            <div><label for="m-vat" class="field-label">TVA facturée</label><select id="m-vat" class="field"><option value="21">21 %</option><option value="0">Sans TVA</option></select></div>
-            <div><label for="m-day" class="field-label">Reçu le</label><input id="m-day" class="field" type="date" /></div>
-            <div class="col-span-2"><label for="m-label" class="field-label">Client ou facture <span class="font-normal text-zinc-500">(facultatif)</span></label><input id="m-label" class="field" type="text" autocomplete="off" /></div>
-          </div>
-          <div id="m-result" class="mt-4"></div>
-          <button id="m-save" type="submit" class="btn btn-primary w-full justify-center mt-4">Enregistrer ce versement</button>
-        </form>
-        <section class="panel p-5"><h2 class="font-semibold mb-1">Estimation de l'année</h2><div id="m-year"></div></section>
-      </div>
-      <div class="space-y-6">
-        <section class="panel p-5">
-          <h2 class="font-semibold mb-1">Réellement reçu ce mois</h2>
-          <div id="m-month"></div>
-          <h3 class="text-sm font-medium mt-4">Versements</h3><div id="m-receipts"></div>
-        </section>
-        <section class="panel p-5">
-          <div class="flex items-center justify-between mb-1"><h2 class="font-semibold">Mes frais</h2><div class="flex"><button id="m-add-expense" class="btn btn-ghost"><span data-icon="plus"></span>Fixe</button><button id="m-add-once" class="btn btn-ghost"><span data-icon="plus"></span>Ponctuel</button></div></div>
+    </div>
+
+    <div data-pane="costs" class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start hidden">
+      <section class="panel p-5">
+        <div class="flex items-center justify-between mb-1"><h2 class="font-semibold">Mes frais</h2><div class="flex"><button id="m-add-expense" class="btn btn-ghost"><span data-icon="plus"></span>Fixe</button><button id="m-add-once" class="btn btn-ghost"><span data-icon="plus"></span>Ponctuel</button></div></div>
           <div id="m-expenses"></div><div id="m-suggest" class="flex flex-wrap gap-2 mt-3"></div>
-        </section>
-        <section class="panel p-5">
-          <h2 id="m-km-title" class="font-semibold mb-3">Voiture</h2>
+      </section>
+      <section class="panel p-5">
+        <h2 id="m-km-title" class="font-semibold mb-3">Voiture</h2>
           <div class="grid grid-cols-2 gap-x-3 gap-y-3 items-end">
             <div><div class="field-label">Km professionnels</div><div id="m-km-pro" class="h-10 flex items-center text-lg font-semibold tabular-nums"></div></div>
             <div><label for="m-km-total" class="field-label">Km roulés au total</label><input id="m-km-total" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="ex. 1800" /></div>
@@ -305,7 +291,10 @@
             <input id="t-purpose" class="field col-span-2 sm:col-span-1" type="text" placeholder="Trajet et motif" aria-label="Trajet et motif" /><button class="btn btn-secondary h-10 justify-center col-span-2 sm:col-span-1">Ajouter</button>
           </form><div id="m-trips" class="mt-2"></div>
         </section>
-      </div>
+    </div>
+
+    <div data-pane="year" class="hidden">
+      <section class="panel p-5 max-w-2xl"><h2 class="font-semibold mb-1">Estimation de l'année</h2><p class="text-xs text-zinc-500 mb-2">Vos cotisations et vos impôts se calculent sur l'année entière : c'est cette estimation qui fixe la part mise de côté chaque mois.</p><div id="m-year"></div></section>
     </div>
   </main>
 
@@ -314,6 +303,23 @@
 </div>
 
 <!-- ================= FENÊTRES · ARGENT ================= -->
+<div id="receipt-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="r-title">
+  <div class="modal-backdrop" data-close></div>
+  <form id="m-form" class="modal-panel" novalidate>
+    <div class="modal-head"><h3 id="r-title" class="font-semibold">J'ai reçu un versement</h3><button type="button" class="btn-icon" data-close aria-label="Fermer"><span data-icon="x"></span></button></div>
+    <div class="modal-body">
+      <div class="grid grid-cols-2 gap-3">
+            <div class="col-span-2"><label for="m-amount" class="field-label">Montant reçu, TVA comprise (€)</label><input id="m-amount" class="field !h-12 !text-lg font-semibold" type="text" inputmode="decimal" autocomplete="off" placeholder="ex. 4235" /></div>
+            <div><label for="m-vat" class="field-label">TVA facturée</label><select id="m-vat" class="field"><option value="21">21 %</option><option value="0">Sans TVA</option></select></div>
+            <div><label for="m-day" class="field-label">Reçu le</label><input id="m-day" class="field" type="date" /></div>
+            <div class="col-span-2"><label for="m-label" class="field-label">Client ou facture <span class="font-normal text-zinc-500">(facultatif)</span></label><input id="m-label" class="field" type="text" autocomplete="off" /></div>
+          </div>
+          <div id="m-result" class="mt-4"></div>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>Annuler</button><button id="m-save" type="submit" class="btn btn-primary">Enregistrer ce versement</button></div>
+  </form>
+</div>
+
 <div id="import-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="i-title">
   <div class="modal-backdrop" data-close></div>
   <form id="import-form" class="modal-panel" novalidate>
@@ -590,7 +596,7 @@
 
 <div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-23-09"></script>
-<script type="module" src="./app.js?v=2026-12-23-09"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-23-10"></script>
+<script type="module" src="./app.js?v=2026-12-23-10"></script>
 </body>
 </html>

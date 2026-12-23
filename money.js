@@ -7,11 +7,11 @@
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-23-09';
+import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-23-10';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
-  const M = { profile: withDefaults(), expenses: [], receipts: [], trips: [], loaded: false, editing: null, mode: 'forecast', source: null };
+  const M = { profile: withDefaults(), expenses: [], receipts: [], trips: [], loaded: false, editing: null, mode: 'forecast', source: null, tab: 'month' };
   const uid = () => STATE.user.uid;
   const PERIODS = { month: 'par mois', quarter: 'par trimestre', year: 'par an', once: 'une seule fois' };
   const monthKey = () => `${STATE.year}-${String(STATE.month + 1).padStart(2, '0')}`;
@@ -82,22 +82,25 @@ export function createMoney(h) {
     { key: 'fees', name: 'Compte pro', short: 'Frais pro', color: '#f2a600', why: 'À laisser pour vos frais pro' },
     { key: 'priv', name: 'Compte privé', short: 'Privé', color: '#ee7fac', why: 'Pour vous' },
   ];
-  /** Barre de répartition et une carte par compte. `copy` : montants à copier pour les virements. */
-  function accountCards(split, { copy = false, wide = false } = {}) {
+  /**
+ * Barre de répartition, puis une ligne par compte. `copy` : bouton pour copier le
+ * montant du virement. `rules` : { clé: html } déplie le calcul de chaque compte.
+ */
+  function accountRows(split, { copy = false, rules = null } = {}) {
     const share = (n) => (split.total > 0 ? Math.max(0, n) / split.total * 100 : 0);
     // Pourcentages sur le montant hors TVA, comme le taux de TVA lui-même.
     const ofExcl = (n) => `${FR(split.excl > 0 ? n / split.excl * 100 : 0, 1)} % du hors TVA`;
     const rule = { vat: 'TVA facturée − TVA récupérée', social: ofExcl(split.social), tax: ofExcl(split.tax), fees: 'Vos frais pro du mois', priv: 'Tout ce qui reste' };
     const bar = ACCOUNTS.filter((c) => split[c.key] > 0).map((c) => `<span style="flex:${share(split[c.key])} 1 0;background:${c.color}" title="${c.name} : ${EUR(split[c.key])}"></span>`).join('');
-    const cards = ACCOUNTS.map((c) => {
+    const rows = ACCOUNTS.map((c) => {
       const n = split[c.key], out = copy && c.key !== 'fees' && n > 0;
-      return `<div class="acc ${c.key === 'priv' ? `acc-priv col-span-2 ${wide ? 'lg:col-span-1' : ''}` : ''}" style="border-top-color:${c.color}" data-account="${c.key}">
-        <div class="font-medium text-sm">${c.name}</div>
-        <div class="acc-amount">${EUR(n)}</div>
-        <div class="text-xs text-zinc-500">${c.why}</div><div class="text-xs text-zinc-700 tabular-nums mt-1" data-rule>${rule[c.key]}</div>
-        ${out ? `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs mt-2" data-copy="${n.toFixed(2).replace('.', ',')}">${icon('copy')}Copier</button>` : ''}</div>`;
+      const head = `<span class="acc-mark" style="background:${c.color}"></span>
+        <span class="flex-1 min-w-0"><span class="block font-medium text-sm">${c.name}</span><span class="block text-xs text-zinc-500" data-rule>${rule[c.key]}</span></span>
+        <span class="acc-amount">${EUR(n)}</span>`;
+      if (rules) return `<details class="acc-row" data-account="${c.key}"><summary>${head}<span class="acc-chev">${icon('chevron-right')}</span></summary><div class="acc-steps" data-rules="${c.key}">${rules[c.key]}</div></details>`;
+      return `<div class="acc-row" data-account="${c.key}"><div class="acc-line">${head}${out ? `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs" data-copy="${n.toFixed(2).replace('.', ',')}" aria-label="Copier le montant pour ${c.name}">${icon('copy')}Copier</button>` : copy ? `<span class="w-[5.25rem] text-xs text-zinc-500 text-center">${c.key === 'fees' && n > 0 ? 'à laisser' : ''}</span>` : ''}</div></div>`;
     }).join('');
-    return `<div class="acc-bar" role="img" aria-label="Répartition entre vos comptes, détaillée ci-dessous">${bar}</div><div class="grid grid-cols-2 ${wide ? 'lg:grid-cols-5' : ''} gap-3 mt-3">${cards}</div>`;
+    return `<div class="acc-bar" role="img" aria-label="Répartition entre vos comptes, détaillée ci-dessous">${bar}</div><div class="acc-list">${rows}</div>`;
   }
   const lifeBox = (id, title, live, detail) => `<div class="mt-4 rounded-xl px-5 py-4 ${live >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}">
       <div class="text-sm font-medium">${title}</div><div id="${id}" class="text-3xl font-semibold tabular-nums mt-0.5">${EUR(live)}</div><div class="text-xs mt-1">${detail}</div></div>`;
@@ -109,7 +112,7 @@ export function createMoney(h) {
     if (!sim) { box.innerHTML = '<p class="text-sm text-zinc-500 py-4">Indiquez le montant reçu, TVA comprise : la répartition s\'affiche ici.</p>'; return; }
     const { split: s, ctx } = sim;
     const live = sim.before + s.priv - ctx.costs.priv;
-    box.innerHTML = `<p class="text-sm font-medium mb-2">Répartissez ces ${EUR(s.total)} ainsi :</p>${accountCards(s, { copy: true })}
+    box.innerHTML = `<p class="text-sm font-medium mb-2">Répartissez ces ${EUR(s.total)} ainsi :</p>${accountRows(s, { copy: true })}
       ${s.vatBack ? `<p class="text-xs text-zinc-500 mt-2">TVA : ${EUR(s.vat + s.vatBack)} facturés, moins ${EUR(s.vatBack)} récupérables sur vos frais.</p>` : ''}
       ${!s.fees && ctx.costs.pro ? '<p class="text-xs text-zinc-500 mt-2">Compte pro : les frais de ce mois sont déjà couverts par un versement précédent.</p>' : ''}
       ${lifeBox('m-live', `Pour vivre en ${MONTHS[Number(sim.day.slice(5, 7)) - 1].toLowerCase()}`, live, `${sim.before ? `${EUR(sim.before)} déjà virés + ` : ''}${EUR(s.priv)} sur le compte privé − ${EUR(ctx.costs.priv)} de frais privés`)}
@@ -118,24 +121,14 @@ export function createMoney(h) {
   }
 
   function renderMonth() {
-    const key = monthKey();
-    const list = M.receipts.filter((r) => r.day.startsWith(key));
-    const sum = (k) => list.reduce((s, r) => s + r.split[k], 0);
-    const { costs } = context(monthKey());
-    const back = costs.vatBack - list.reduce((s, r) => s + (r.split.vatBack || 0), 0);
-    const left = sum('left') - costs.paid + back;
-    $('#m-month').innerHTML = `<div class="text-sm">
-      ${line('Reçu', EUR(sum('total')), `${list.length} versement${list.length > 1 ? 's' : ''}, TVA comprise`)}
-      ${line('TVA', `− ${EUR(sum('vat'))}`)}${line('Impôts', `− ${EUR(sum('tax'))}`)}${line('Cotisations sociales', `− ${EUR(sum('social'))}`)}
-      ${line('Frais du mois', `− ${EUR(costs.paid)}`)}${back > 0.005 ? line('TVA récupérable sur vos frais', `+ ${EUR(back)}`, 'Pas encore déduite du compte TVA') : ''}
-      ${line('Reste pour vivre', list.length ? EUR(left) : '—', '', 'font-semibold text-base')}</div>`;
+    const list = M.receipts.filter((r) => r.day.startsWith(monthKey()));
     $('#m-receipts').innerHTML = list.length ? list.map((r) => `<div class="row !px-0" data-id="${esc(r.id)}">
         <div class="flex-1 min-w-0"><div class="truncate text-sm">${esc(r.label || 'Versement')}</div>
-        <div class="text-xs text-zinc-500">${day(r.day)} · TVA ${EUR(r.split.vat)} · impôts ${EUR(r.split.tax)} · cotisations ${EUR(r.split.social)}${r.split.priv != null ? ` · privé ${EUR(r.split.priv)}` : ''}</div>
+        <div class="text-xs text-zinc-500">Reçu le ${day(r.day)}${r.split.priv != null ? ` · ${EUR(r.split.priv)} pour vous` : ''}</div>
         <label class="inline-flex items-center gap-2 mt-1 text-xs text-zinc-600 cursor-pointer"><input type="checkbox" class="pick" data-done ${r.done ? 'checked' : ''}> Virements faits</label></div>
         <div class="text-sm font-medium tabular-nums">${EUR(r.amount)}</div>
         <button class="btn-icon-sm hover:text-red-600" data-del aria-label="Supprimer">${icon('trash')}</button></div>`).join('')
-      : '<p class="text-sm text-zinc-500 py-3">Aucun versement ce mois.</p>';
+      : '<p class="text-sm text-zinc-500 py-2">Aucun versement ce mois.</p>';
     $$('#m-receipts [data-id]').forEach((row) => {
       const r = M.receipts.find((x) => x.id === row.dataset.id);
       $('[data-done]', row).addEventListener('change', (ev) => background(fs.updateDoc(fs.doc(fs.db, 'kopek_receipts', r.id), { done: ev.target.checked }), 'Enregistrement impossible'));
@@ -145,29 +138,28 @@ export function createMoney(h) {
 
   /** Projection : une facture par client et par mois (par compte pour Nessy). */
   /** Le calcul de chaque compte, étape par étape, avec les chiffres de l'utilisateur. */
-  function rulesBox(ctx, y, t) {
+  function rulesFor(ctx, y, t) {
     const p = M.profile, s = ctx.scale.social, pct = (n) => `${FR(n * 100, 2)} %`, of = (n) => (y.revenue > 0 ? n / y.revenue : 0);
     const step = (label, value, strong) => `<div class="flex justify-between gap-3 py-1 ${strong ? 'font-semibold border-t border-zinc-200 mt-1 pt-2' : ''}"><span class="min-w-0">${label}</span><span class="tabular-nums whitespace-nowrap">${value}</span></div>`;
-    const block = (key, body) => { const c = ACCOUNTS.find((a) => a.key === key); return `<div class="py-4 border-b border-zinc-100 last:border-b-0 text-sm" data-rules="${key}"><div class="font-medium mb-1"><span class="dot mr-2" style="background:${c.color}"></span>${c.name}</div>${body}</div>`; };
     const vatDue = t.total - t.excl, back = vatDue - t.vat, year = (n) => EUR(n, 0);
     const base = p.status === 'complementaire' ? y.net : Math.max(y.net, s.minIncome);
     const exempt = p.status === 'complementaire' && y.net < s.sideThreshold;
     const low = Math.min(base, s.cap1), high = Math.max(0, Math.min(base, s.cap2) - s.cap1), dues = low * s.rate1 + high * s.rate2;
     const other = Math.max(0, Number(p.otherIncome) || 0), tx = taxSteps(y.net + other, p, ctx.scale);
     const month = (n, v) => step(`Ce mois : ${EUR(t.excl)} hors TVA × ${pct(of(n))}`, EUR(v), true);
-    return `<div id="m-rules" class="mt-6"><h3 class="font-medium">Comment ces montants sont calculés</h3>
-      ${block('vat', step(`TVA facturée à vos clients, sur ${EUR(t.excl)} hors TVA`, EUR(vatDue)) + step('TVA récupérée sur vos frais pro', `− ${EUR(back)}`) + step('À mettre de côté', EUR(t.vat), true))}
-      ${block('social', `<p class="text-xs text-zinc-500 mb-1">Elles se calculent sur votre revenu de l'année, pas sur une facture.</p>`
+    return {
+      vat: step(`TVA facturée à vos clients, sur ${EUR(t.excl)} hors TVA`, EUR(vatDue)) + step('TVA récupérée sur vos frais pro', `− ${EUR(back)}`) + step('À mettre de côté', EUR(t.vat), true),
+      social: `<p class="text-xs text-zinc-500 mb-1">Elles se calculent sur votre revenu de l'année, pas sur une facture.</p>`
         + step(`Chiffre d'affaires annuel hors TVA, ${p.revenue ? 'votre prévision' : 'estimé par Kopek'}`, year(y.revenue)) + step('Frais déductibles', `− ${year(ctx.costs.deductibleYear)}`) + step('Cotisations elles-mêmes, déductibles', `− ${year(y.social)}`) + step('Revenu net de l\'année', year(y.net), true)
         + (exempt ? step(`Sous ${EUR(s.sideThreshold)} en complémentaire : rien à payer`, year(0))
           : (base > y.net ? step('Revenu minimum légal pris comme base', year(base)) : '') + step(`${year(low)} × ${pct(s.rate1)}`, year(low * s.rate1)) + (high ? step(`${year(high)} × ${pct(s.rate2)}`, year(high * s.rate2)) : '') + step(`Frais de la caisse sociale, ${pct((Number(p.socialFee) || 0) / 100)}`, `+ ${year(y.social - dues)}`))
-        + step(`Cotisations de l'année, soit ${pct(of(y.social))} du chiffre d'affaires`, year(y.social), true) + month(y.social, t.social))}
-      ${block('tax', `<p class="text-xs text-zinc-500 mb-1">Par tranches, sur votre revenu net de l'année : ${year(y.net)}${other ? `, plus ${year(other)} d'autres revenus` : ''}.</p>`
+        + step(`Cotisations de l'année, soit ${pct(of(y.social))} du chiffre d'affaires`, year(y.social), true) + month(y.social, t.social),
+      tax: `<p class="text-xs text-zinc-500 mb-1">Par tranches, sur votre revenu net de l'année : ${year(y.net)}${other ? `, plus ${year(other)} d'autres revenus` : ''}.</p>`
         + tx.steps.map((x) => step(`De ${year(x.from)} à ${year(x.to)} : ${FR(x.rate * 100, 0)} %`, year(x.tax))).join('') + step('Réduction pour la part non imposée', `− ${year(tx.exemption)}`) + step(`Taxe communale, ${pct((Number(p.communal) || 0) / 100)}`, `+ ${year(tx.communal)}`)
-        + (other ? step('Impôt déjà dû sur vos autres revenus', `− ${year(tx.total - y.tax)}`) : '') + step(`Impôt de l'année, soit ${pct(of(y.tax))} du chiffre d'affaires`, year(y.tax), true) + month(y.tax, t.tax))}
-      ${block('fees', M.expenses.filter((x) => (x.car || Number(x.pro) > 0) && (x.period !== 'once' || x.day.startsWith(monthKey()))).map((x) => step(esc(x.name), EUR(expenseMonthly(x, p, ctx.car.pct).paid))).join('') + step('À laisser sur le compte', EUR(t.fees), true))}
-      ${block('priv', step('Reçu, TVA comprise', EUR(t.total)) + step('TVA, cotisations, impôts et frais pro', `− ${EUR(t.total - t.priv)}`) + step('Pour vous', EUR(t.priv), true))}
-      <p class="text-xs text-zinc-500">Pourcentages arrondis à l'affichage. Barèmes des revenus ${ctx.scale.year} : <a class="underline" href="https://fin.belgium.be/en/private-individuals/tax-return/income/tax-rates" target="_blank" rel="noopener">SPF Finances</a> et <a class="underline" href="https://www.inasti.be/fr/faq/combien-de-cotisations-sociales-dois-je-payer" target="_blank" rel="noopener">INASTI</a>. Changez votre chiffre d'affaires ou la taxe communale dans « Ma situation ».</p></div>`;
+        + (other ? step('Impôt déjà dû sur vos autres revenus', `− ${year(tx.total - y.tax)}`) : '') + step(`Impôt de l'année, soit ${pct(of(y.tax))} du chiffre d'affaires`, year(y.tax), true) + month(y.tax, t.tax),
+      fees: M.expenses.filter((x) => (x.car || Number(x.pro) > 0) && (x.period !== 'once' || x.day.startsWith(monthKey()))).map((x) => step(esc(x.name), EUR(expenseMonthly(x, p, ctx.car.pct).paid))).join('') + step('À laisser sur le compte', EUR(t.fees), true),
+      priv: step('Reçu, TVA comprise', EUR(t.total)) + step('TVA, cotisations, impôts et frais pro', `− ${EUR(t.total - t.priv)}`) + step('Pour vous', EUR(t.priv), true),
+    };
   }
 
   /** Réserve du compte pro : les débits tombent souvent avant le paiement des clients. */
@@ -175,13 +167,21 @@ export function createMoney(h) {
   function reserveBox(car, fees) {
     const fixed = M.expenses.filter((x) => (x.car || Number(x.pro) > 0) && x.period !== 'once').map((x) => ({ ...x, paid: expenseMonthly(x, M.profile, car.pct).paid })).sort((a, b) => b.paid - a.paid);
     const reserve = fixed.reduce((s, x) => s + x.paid, 0), once = fees - reserve;
+    if (!fixed.length) return '';
     const row = (label, value, cls = '') => `<div class="flex justify-between gap-3 text-sm py-1 ${cls}"><span class="min-w-0">${label}</span><span class="tabular-nums whitespace-nowrap">${value}</span></div>`;
-    return `<div id="m-reserve" class="mt-4 rounded-xl border border-zinc-200 px-5 py-4"><div class="text-sm font-medium">Réserve à garder sur le compte pro</div>
-      <p class="text-xs text-zinc-500 mt-1 mb-2">Un mois de frais fixes d'avance, à verser une seule fois, pour que les débits passent même si vos clients n'ont pas encore payé. Elle s'ajoute aux ${EUR(fees)} du mois.</p>
+    return `<section id="m-reserve" class="panel p-5"><div class="flex items-baseline justify-between gap-3"><h2 class="font-semibold">Réserve du compte pro</h2><span class="text-lg font-semibold tabular-nums whitespace-nowrap">${EUR(reserve)}</span></div>
+      <p class="text-xs text-zinc-500 mt-1 mb-2">Un mois de frais fixes d'avance, à verser une seule fois : vos débits passent même si vos clients n'ont pas encore payé.</p>
       ${fixed.map((x) => row(`${esc(x.name)}${x.dueDay ? ` · le ${x.dueDay}` : ''}`, EUR(x.paid))).join('')}
-      ${row('Réserve', EUR(reserve), 'font-semibold border-t border-zinc-200 mt-1 pt-2')}
-      ${once > 0.005 ? `<p class="text-xs text-zinc-500 mt-1">Vos frais ponctuels du mois (${EUR(once)}) n'y sont pas : ils ne reviennent pas.</p>` : ''}
-      <button type="button" class="btn btn-secondary mt-3" id="m-configure">Mettre à jour mes frais fixes</button></div>`;
+      ${once > 0.005 ? `<p class="text-xs text-zinc-500 mt-1">Hors frais ponctuels du mois (${EUR(once)}).</p>` : ''}
+      <button type="button" class="btn btn-secondary mt-3" id="m-configure">Mettre à jour mes frais fixes</button></section>`;
+  }
+
+  function openReceipt(row) {
+    $('#m-amount').value = row ? amountInput(Math.round(row.total * 100) / 100) : ''; $('#m-vat').value = String(row ? row.vatRate : 21); $('#m-day').value = today();
+    $('#m-label').value = row ? `${row.name} · ${MONTHS[STATE.month].toLowerCase()} ${STATE.year}` : '';
+    M.source = row ? row.key : null;
+    renderSimulation();
+    openModal('#receipt-modal', row ? null : '#m-amount');
   }
 
   function renderPlan() {
@@ -189,30 +189,44 @@ export function createMoney(h) {
     $('#m-period').textContent = `${MONTHS[STATE.month]} ${STATE.year}`;
     $$('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === M.mode)));
     const ctx = context(monthKey()), y = ctx.at(), plan = planMonth(h.monthInvoices(forecast), y, ctx.costs), t = plan.totals;
-    const cells = (r) => `<div class="grid grid-cols-3 sm:grid-cols-5 gap-x-3 gap-y-2 mt-2">${ACCOUNTS.map((c) => `<div class="min-w-0"><div class="text-xs text-zinc-500 truncate"><span class="dot mr-1" style="background:${c.color}"></span>${c.short}</div><div class="text-sm tabular-nums whitespace-nowrap">${EUR(r[c.key])}</div></div>`).join('')}</div>`;
-    if (!plan.rows.length) { $('#m-plan').innerHTML = `<p class="text-sm text-zinc-500 py-4">${forecast ? 'Pas encore assez de prestations pour simuler ce mois.' : 'Aucune prestation encodée ce mois.'}</p>`; return; }
-    const label = MONTHS[STATE.month].toLowerCase();
-    const detail = plan.rows.map((r, i) => {
-      const got = M.receipts.some((x) => x.source === r.key);
-      const tag = got ? '<span class="tag bg-emerald-50 text-emerald-800">Reçu</span>' : r.invoiced ? '<span class="tag tag-blue">Facturé</span>' : `<span class="tag">${forecast && r.scaled ? 'Prévision' : 'À facturer'}</span>`;
-      return `<div class="py-3 border-b border-zinc-100"><div class="flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-1"><span class="flex items-center gap-2 min-w-0 w-full sm:w-auto"><span class="dot" style="background:${r.color}"></span><span class="font-medium truncate">${esc(r.name)}</span>${tag}</span>
-        <span class="sm:ml-auto font-semibold tabular-nums whitespace-nowrap">${EUR(r.total)}</span>${got ? '' : `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs ml-auto sm:ml-0" data-got="${i}">J'ai reçu</button>`}</div>${cells(r)}</div>`;
-    }).join('');
-    $('#m-plan').innerHTML = `<div class="mt-3 mb-4"><div class="text-sm text-zinc-500">${plan.rows[0].typical ? 'Simulation d\'après vos derniers mois' : forecast ? 'Vous devriez recevoir' : 'À recevoir pour ce qui est encodé'}</div>
-        <div class="text-3xl font-semibold tabular-nums">${EUR(t.total)}</div><div class="text-xs text-zinc-500">TVA comprise · ${EUR(t.excl)} HTVA · ${plan.rows.length} facture${plan.rows.length > 1 ? 's' : ''}</div></div>
-      ${accountCards(t, { wide: true })}
-      ${reserveBox(ctx.car, t.fees)}
-      ${lifeBox('m-plan-live', `Pour vivre avec ${label}, une fois tout payé`, plan.live, `${EUR(t.priv)} sur le compte privé − ${EUR(ctx.costs.priv)} de frais privés`)}
-      <h3 class="font-medium text-sm mt-6">Détail par client</h3>${detail}${rulesBox(ctx, y, t)}`;
+    const other = '<button type="button" class="btn btn-ghost -ml-3 mt-2" id="m-other">' + icon('plus') + 'Autre versement</button>';
+    const receipts = '<h3 class="text-sm font-medium mt-4">Versements reçus</h3><div id="m-receipts"></div>';
+    if (!plan.rows.length) {
+      $('#m-plan').innerHTML = `<section class="panel p-5"><p class="text-sm text-zinc-500">${forecast ? 'Pas encore assez de prestations pour simuler ce mois.' : 'Aucune prestation encodée ce mois.'}</p>${other}${receipts}</section>`;
+    } else {
+      const cells = (r) => `<div class="grid grid-cols-3 gap-x-3 gap-y-2 mt-2">${ACCOUNTS.map((c) => `<div class="min-w-0"><div class="text-xs text-zinc-500 truncate"><span class="dot mr-1" style="background:${c.color}"></span>${c.short}</div><div class="text-sm tabular-nums whitespace-nowrap">${EUR(r[c.key])}</div></div>`).join('')}</div>`;
+      const got = (r) => M.receipts.some((x) => x.source === r.key);
+      const invoices = plan.rows.map((r, i) => {
+        const tag = got(r) ? '<span class="tag bg-emerald-50 text-emerald-800">Reçu</span>' : r.invoiced ? '<span class="tag tag-blue">Facturé</span>' : `<span class="tag">${forecast && r.scaled ? 'Prévision' : 'À facturer'}</span>`;
+        return `<div class="py-3 border-b border-zinc-100 last:border-b-0"><div class="flex items-center gap-2"><span class="dot" style="background:${r.color}"></span><span class="font-medium truncate">${esc(r.name)}</span>${tag}
+          <span class="ml-auto font-semibold tabular-nums whitespace-nowrap">${EUR(r.total)}</span></div>
+          <div class="flex items-start gap-3 mt-1"><details class="flex-1 min-w-0 text-xs text-zinc-500"><summary class="cursor-pointer py-1">Répartition</summary>${cells(r)}</details>
+          ${got(r) ? '' : `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs" data-got="${i}">J'ai reçu</button>`}</div></div>`;
+      }).join('');
+      const received = M.receipts.filter((r) => r.day.startsWith(monthKey())).reduce((s, r) => s + r.amount, 0);
+      const label = plan.rows[0].typical ? 'Simulation, d\'après vos derniers mois' : forecast ? 'Vous devriez recevoir' : 'À recevoir, déjà encodé';
+      $('#m-plan').innerHTML = `<div class="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
+        <section class="panel p-5 lg:col-span-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div class="min-w-0 py-3"><div class="text-sm text-zinc-500">${label}</div><div class="hero-num">${EUR(t.total)}</div><div class="text-xs text-zinc-500">${EUR(t.excl)} hors TVA</div></div>
+            <div class="min-w-0 rounded-xl px-4 py-3 ${plan.live >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}"><div class="text-sm font-medium">Pour vivre</div><div id="m-plan-live" class="hero-num">${EUR(plan.live)}</div>
+              <div class="text-xs">${ctx.costs.priv ? `après ${EUR(ctx.costs.priv)} de frais privés` : 'une fois tout mis de côté'}</div></div>
+          </div>
+          <h2 class="font-semibold mt-6 mb-3">Où va l'argent</h2>
+          <div id="m-rules">${accountRows(t, { rules: rulesFor(ctx, y, t) })}</div>
+          <p class="text-xs text-zinc-500 mt-3">Touchez un compte pour voir son calcul. Estimation à valider avec votre comptable · barèmes ${ctx.scale.year} : <a class="underline" href="https://fin.belgium.be/en/private-individuals/tax-return/income/tax-rates" target="_blank" rel="noopener">SPF Finances</a>, <a class="underline" href="https://www.inasti.be/fr/faq/combien-de-cotisations-sociales-dois-je-payer" target="_blank" rel="noopener">INASTI</a>.</p>
+        </section>
+        <div class="lg:col-span-2 space-y-6">
+          <section class="panel p-5"><h2 class="font-semibold">Factures du mois</h2><p class="text-xs text-zinc-500 tabular-nums mt-0.5">${EUR(received)} reçus sur ${EUR(t.total)}</p>
+            <div class="h-1.5 rounded-full bg-zinc-100 mt-2 overflow-hidden" role="img" aria-label="Part déjà reçue"><div class="h-full rounded-full bg-emerald-500" style="width:${t.total > 0 ? Math.min(100, received / t.total * 100) : 0}%"></div></div>
+            <div class="mt-1">${invoices}</div>${other}${receipts}
+          </section>
+          ${reserveBox(ctx.car, t.fees)}
+        </div></div>`;
+    }
+    $('#m-other').addEventListener('click', () => openReceipt(null));
     $('#m-configure')?.addEventListener('click', () => openConfig({ communal: null, tripDays: null, tripKm: null, expenses: USUAL.map((name) => ({ name, amount: null, dueDay: null })) }));
-    $$('[data-got]').forEach((b) => b.addEventListener('click', () => {
-      const r = plan.rows[Number(b.dataset.got)];
-      $('#m-amount').value = amountInput(Math.round(r.total * 100) / 100); $('#m-vat').value = String(r.vatRate); $('#m-day').value = today();
-      $('#m-label').value = `${r.name} · ${MONTHS[STATE.month].toLowerCase()} ${STATE.year}`;
-      M.source = r.key;
-      renderSimulation();
-      $('#m-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }));
+    $$('[data-got]').forEach((b) => b.addEventListener('click', () => openReceipt(plan.rows[Number(b.dataset.got)])));
   }
 
   function renderExpenses() {
@@ -261,7 +275,9 @@ export function createMoney(h) {
     const ctx = context(monthKey()), y = ctx.at();
     $('#m-year').innerHTML = `<div class="text-sm">
       ${line('Chiffre d\'affaires HTVA', EUR(y.revenue, 0), M.profile.revenue ? 'Votre prévision' : 'Estimé depuis vos prestations Kopek')}
-      ${line('Frais déductibles', `− ${EUR(ctx.costs.deductibleYear, 0)}`)}${line('Cotisations sociales', EUR(y.social, 0))}${line('Impôts', EUR(y.tax, 0), `Barème des revenus ${ctx.scale.year}`)}</div>`;
+      ${line('Frais déductibles', `− ${EUR(ctx.costs.deductibleYear, 0)}`)}${line('Cotisations sociales', EUR(y.social, 0))}${line('Impôts', EUR(y.tax, 0), `Barème des revenus ${ctx.scale.year}`)}
+      ${line('Reste, avant vos frais privés', EUR(y.revenue - ctx.costs.deductibleYear - y.social - y.tax, 0), 'Sur l\'année, hors TVA', 'font-semibold')}</div>
+      <p class="text-xs text-zinc-500 mt-3">${M.profile.status === 'complementaire' ? 'Indépendant à titre complémentaire' : 'Indépendant à titre principal'} · taxe communale ${FR(M.profile.communal, 1)} % · ${FR(M.profile.children, 0)} enfant${M.profile.children > 1 ? 's' : ''} à charge. Modifiable dans « Ma situation ».</p>`;
   }
 
   function render() {
@@ -269,6 +285,8 @@ export function createMoney(h) {
     if (STATE.view !== 'money' || !STATE.user) return;
     if (!$('#m-day').value) $('#m-day').value = today();
     if (!$('#t-day').value) $('#t-day').value = today();
+    $$('[data-tab]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.tab === M.tab)));
+    $$('[data-pane]').forEach((x) => x.classList.toggle('hidden', x.dataset.pane !== M.tab));
     renderPlan(); renderSimulation(); renderMonth(); renderExpenses(); renderTrips(); renderYear();
   }
 
@@ -423,7 +441,8 @@ export function createMoney(h) {
     $('#import-form').addEventListener('submit', submitImport);
     window.addEventListener('hashchange', offerImport);
     $('#m-amount').addEventListener('input', () => { if (!$('#m-amount').value.trim()) M.source = null; });
-    $$('[data-mode]').forEach((b) => b.addEventListener('click', () => { M.mode = b.dataset.mode; renderPlan(); }));
+    $$('[data-mode]').forEach((b) => b.addEventListener('click', () => { M.mode = b.dataset.mode; renderPlan(); renderMonth(); }));
+    $$('[data-tab]').forEach((b) => b.addEventListener('click', () => { M.tab = b.dataset.tab; render(); }));
     for (const id of ['#m-amount', '#m-vat', '#m-day']) $(id).addEventListener('input', renderSimulation);
     $('#m-result').addEventListener('click', (ev) => { const b = ev.target.closest('[data-copy]'); if (b) copyText(b.dataset.copy, b); });
     $('#m-form').addEventListener('submit', (ev) => {
@@ -434,7 +453,7 @@ export function createMoney(h) {
       M.source = null;
       STATE.year = Number(sim.day.slice(0, 4)); STATE.month = Number(sim.day.slice(5, 7)) - 1;
       $('#m-amount').value = ''; $('#m-label').value = '';
-      h.render(); toast('Versement enregistré');
+      closeModals(); h.render(); toast('Versement enregistré');
     });
     $('#t-form').addEventListener('submit', (ev) => {
       ev.preventDefault();
