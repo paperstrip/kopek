@@ -4,28 +4,47 @@
 
 @layer base {
   html { -webkit-text-size-adjust: 100%; }
-  body { background: #fafafa; overflow-wrap: anywhere; }
+  body { background: linear-gradient(180deg, #eaf3fa 0%, #dce9f3 100%) fixed #e3eef6; overflow-wrap: anywhere; overscroll-behavior-y: none; }
+  button, summary, label { touch-action: manipulation; }
   button { -webkit-tap-highlight-color: transparent; }
   svg.icon { width: 16px; height: 16px; flex: none; }
 }
 
 @layer components {
   .wrap { @apply max-w-6xl mx-auto px-4 sm:px-6; }
-  .panel { @apply bg-white border border-zinc-200 rounded-xl; }
-  .logo-mark { @apply inline-block w-5 h-5 rounded-md bg-blue-600; box-shadow: inset -6px -6px 0 0 rgba(255,255,255,.28); }
+  .panel { @apply border border-white rounded-3xl; background: rgba(255,255,255,.82); overflow: clip; box-shadow: 0 8px 24px -16px rgba(30,64,100,.35); }
+  .logo-mark { @apply inline-block w-5 h-5 rounded-md bg-zinc-900; box-shadow: inset -6px -6px 0 0 rgba(255,255,255,.28); }
 
-  .nav-link { @apply whitespace-nowrap px-2 sm:px-3 py-1.5 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition; }
-  .nav-link[aria-current="page"] { @apply text-zinc-900 bg-zinc-100 font-medium; }
+  .app-header { @apply sticky top-0 z-30 bg-white border-b border-zinc-200; padding-top: env(safe-area-inset-top); }
+  .tabbar { @apply fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 bg-white border-t border-zinc-200 select-none; padding-bottom: env(safe-area-inset-bottom); }
+  .nav-link { @apply flex flex-col items-center justify-center gap-0.5 h-16 text-[11px] font-medium text-zinc-500 transition; }
+  .nav-link[aria-current="page"] { @apply text-zinc-900; }
+  .nav-ico { @apply inline-flex items-center justify-center w-14 h-7 rounded-full transition; }
+  .nav-link[aria-current="page"] .nav-ico { background: #bfe3fb; }
+  .nav-ico svg.icon { width: 22px; height: 22px; }
+  .fab { @apply fixed right-4 z-30 inline-flex items-center justify-center w-14 h-14 rounded-full bg-zinc-900 text-white shadow-lg active:scale-95 transition disabled:opacity-50; bottom: calc(5rem + env(safe-area-inset-bottom)); box-shadow: 0 10px 24px -8px rgba(24,24,27,.5); }
+  .fab svg.icon { width: 24px; height: 24px; }
+  @media (min-width: 640px) {
+    .app-header { background: rgba(255,255,255,.9); backdrop-filter: blur(8px); }
+    .tabbar { @apply static flex items-center gap-1 border-0 bg-transparent text-sm; padding-bottom: 0; }
+    .nav-link { @apply flex-row h-auto px-3 py-1.5 rounded-md text-sm font-normal whitespace-nowrap hover:text-zinc-900 hover:bg-zinc-100; }
+    .nav-link[aria-current="page"] { @apply text-zinc-900 bg-zinc-100 font-medium; }
+    .nav-ico { display: none; }
+  }
+  .hero-card { @apply rounded-3xl p-5 sm:p-7 text-zinc-900; background: linear-gradient(135deg, #b9e0fb 0%, #94cdf6 100%); box-shadow: 0 12px 28px -18px rgba(30,100,160,.6); }
+  .hero-label { @apply text-xs font-medium text-zinc-700 truncate; }
+  .hero-stat { @apply text-xl sm:text-2xl font-semibold tabular-nums tracking-tight mt-1 whitespace-nowrap; }
+  .hero-sub { @apply text-xs text-zinc-700 mt-1; }
 
-  .btn { @apply inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-sm font-medium transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed; }
-  .btn-primary { @apply bg-blue-600 text-white hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600; }
-  .btn-secondary { @apply bg-white text-zinc-800 border border-zinc-300 hover:bg-zinc-50; }
+  .btn { @apply inline-flex items-center gap-2 h-10 sm:h-9 px-4 rounded-full text-sm font-medium transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed; }
+  .btn-primary { @apply bg-zinc-900 text-white hover:bg-zinc-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900; }
+  .btn-secondary { @apply bg-white text-zinc-900 border border-zinc-200 hover:bg-zinc-50; }
   .btn-ghost { @apply text-zinc-600 hover:bg-zinc-100; }
   .btn-icon { @apply inline-flex items-center justify-center w-9 h-9 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition; }
   .btn-icon-sm { @apply inline-flex items-center justify-center w-8 h-8 rounded-md text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition; }
 
   /* 16 px minimum : en dessous, Safari iOS zoome à chaque focus. */
-  .field { @apply block w-full h-10 px-3 rounded-lg border border-zinc-300 bg-white text-base sm:text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition; }
+  .field { @apply block w-full h-10 px-3 rounded-xl border border-zinc-200 bg-white text-base sm:text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-sky-400/30 focus:border-zinc-900 transition; }
   /* iOS donne aux dates une largeur propre et centre leur texte : sans ceci, elles débordent. */
   .field[type="date"] { @apply min-w-0 max-w-full; -webkit-appearance: none; appearance: none; line-height: 2.375rem; }
   .field[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
@@ -34,19 +53,19 @@
   .field-label { @apply block text-sm font-medium text-zinc-700 mb-1.5; }
 
   .chip { @apply h-10 px-1 sm:px-3 whitespace-nowrap rounded-lg border border-zinc-200 bg-white text-sm text-zinc-700 hover:border-zinc-400 transition tabular-nums; }
-  .chip[aria-pressed="true"] { @apply border-blue-600 bg-blue-50 text-blue-700; }
+  .chip[aria-pressed="true"] { @apply border-zinc-900 bg-sky-100 text-zinc-900; }
 
-  .segmented { @apply grid grid-cols-2 p-1 h-10 rounded-lg bg-zinc-100; }
-  .segmented > button { @apply rounded-md text-sm text-zinc-600 transition; }
-  .segmented > button[aria-checked="true"] { @apply bg-white text-zinc-900 font-medium shadow-sm; }
+  .segmented { @apply grid grid-cols-2 p-1 h-11 rounded-full; background: rgba(255,255,255,.7); }
+  .segmented > button { @apply rounded-full text-sm text-zinc-600 transition; }
+  .segmented > button[aria-checked="true"] { @apply bg-zinc-900 text-white font-medium; }
 
   .tag { @apply flex-none whitespace-nowrap inline-flex items-center h-5 px-2 rounded-full bg-zinc-100 text-[11px] font-medium text-zinc-600; }
-  .tag-blue { @apply bg-blue-50 text-blue-700; }
+  .tag-blue { @apply bg-sky-100 text-sky-900; }
 
   .kpi-label { @apply text-xs font-medium text-zinc-500 truncate; }
   .kpi-value { @apply text-lg sm:text-2xl font-semibold mt-1 tabular-nums tracking-tight; }
   .kpi-sub { @apply hidden sm:block text-xs text-zinc-500 mt-1; }
-  .stat { @apply rounded-lg bg-zinc-50 px-3 py-2.5; }
+  .stat { @apply rounded-2xl px-3 py-2.5; background: #eef5fa; }
   .stat dt { @apply text-xs text-zinc-500; }
   .stat dd { @apply font-semibold mt-0.5 tabular-nums; }
 
@@ -55,7 +74,7 @@
 
   .modal { @apply fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4; }
   .modal-backdrop { @apply absolute inset-0 bg-zinc-900/40; }
-  .modal-panel { @apply relative w-full sm:max-w-xl bg-white rounded-t-2xl sm:rounded-xl shadow-xl flex flex-col max-h-[92dvh]; }
+  .modal-panel { @apply relative w-full sm:max-w-xl bg-white rounded-t-3xl sm:rounded-3xl shadow-xl flex flex-col max-h-[92dvh]; }
   .modal-head { @apply flex items-center justify-between px-5 h-14 border-b border-zinc-200 flex-none; }
   .modal-body { @apply px-5 py-5 overflow-y-auto; }
   .modal-foot { @apply flex items-center justify-end gap-2 px-5 py-3 border-t border-zinc-200 flex-none pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3; }
@@ -65,7 +84,7 @@
   .qdate[aria-pressed="true"] { @apply bg-white text-zinc-900 font-medium shadow-sm ring-1 ring-zinc-200; }
   .qdate-input { @apply h-7 px-2 rounded-md border border-transparent bg-transparent text-xs text-zinc-600 hover:border-zinc-300 focus:outline-none focus:border-blue-600; }
   .qdate-input[data-active="true"] { @apply bg-white text-zinc-900 font-medium border-zinc-200; }
-  .day-head { @apply flex items-center justify-between gap-3 px-4 sm:px-5 py-2 bg-zinc-50 border-y border-zinc-100 text-xs text-zinc-500 sticky top-14 z-10; }
+  .day-head { @apply flex items-center justify-between gap-3 px-4 sm:px-5 py-2 border-y border-zinc-100 text-xs text-zinc-500 sticky z-10; background: #f1f6fa; top: calc(3.5rem + env(safe-area-inset-top)); }
   .day-head:first-child { @apply border-t-0; }
   .entry { @apply flex items-center gap-3 px-4 sm:px-5 py-3 border-b border-zinc-100 last:border-b-0 hover:bg-zinc-50/70 transition cursor-pointer; }
   .copy { @apply relative rounded-md px-1.5 -mx-1.5 py-0.5 text-left hover:bg-blue-50 hover:text-blue-700 transition cursor-copy; }

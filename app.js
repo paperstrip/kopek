@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-23-10';
+} from './firebase-config.js?v=2026-12-24-01';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,10 +30,10 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-23-10';
-import { createMoney } from './money.js?v=2026-12-23-10';
+} from './billing.js?v=2026-12-24-01';
+import { createMoney } from './money.js?v=2026-12-24-01';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-23-10';
+import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-24-01';
 
 // =============================================================
 // Données
@@ -128,6 +128,9 @@ function store(key, value) {
 // Icônes (tracés Lucide, licence ISC) embarquées : aucune dépendance réseau.
 const ICONS = {
   plus: 'M5 12h14M12 5v14',
+  clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM12 6v6l4 2',
+  wallet: 'M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4M18 12a2 2 0 0 0 0 4h4v-4Z',
+  users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
   'chevron-left': 'm15 18-6-6 6-6',
   'chevron-right': 'm9 18 6-6-6-6',
   pencil: 'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z',
@@ -510,7 +513,7 @@ function renderPeriod() {
 
 function renderForecastKpi() {
   const v = $('#kpi-forecast'), sub = $('#kpi-forecast-sub'), label = $('#kpi-forecast-label');
-  v.classList.toggle('text-zinc-500', FC.status !== 'ok');
+  v.classList.toggle('opacity-60', FC.status !== 'ok');
   label.textContent = 'Prévision fin de mois';
   if (FC.status === 'past') {
     label.textContent = 'Mois terminé';
@@ -551,7 +554,7 @@ function renderNessy(summary) {
   const pct = Math.min(100, (inv.hours / NESSY.minHoursEq) * 100);
   $('#nessy-bar').style.width = `${pct}%`;
   $('#nessy-bar').classList.toggle('bg-emerald-600', inv.surplusH > 0);
-  $('#nessy-bar').classList.toggle('bg-blue-600', !(inv.surplusH > 0));
+  $('#nessy-bar').classList.toggle('bg-zinc-900', !(inv.surplusH > 0));
   $('#nessy-mark-socle').style.left = `${(NESSY.socleHours / NESSY.minHoursEq) * 100}%`;
   $('#nessy-tick').style.left = `${(NESSY.socleHours / NESSY.minHoursEq) * 100}%`;
   $('#nessy-total').textContent = EUR(inv.total);
@@ -562,6 +565,8 @@ function renderNessy(summary) {
   $('#nessy-remaining').textContent = inv.remainingH > 0 ? `${FR(inv.remainingH)} h` : 'Atteint';
   $('#nessy-surplus').textContent = inv.surplusH > 0 ? `${FR(inv.surplusH)} h · ${EUR(inv.surplusEur, 0)}` : '—';
   $('#nessy-flat').textContent = inv.flatEur > 0 ? EUR(inv.flatEur, 0) : '—';
+  $('#nessy-surplus').parentElement.classList.toggle('hidden', !(inv.surplusH > 0));
+  $('#nessy-flat').parentElement.classList.toggle('hidden', !(inv.flatEur > 0));
 
   let status;
   if (!inv.active) status = `Aucune prestation ce mois. Le minimum garanti de ${EUR(NESSY.minGaranti, 0)} s'active dès la première.`;
@@ -683,6 +688,8 @@ function renderEntries(summary, entries) {
     .filter((c) => used.has(c.id))
     .map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   sel.value = STATE.filter;
+  sel.classList.toggle('hidden', used.size < 2);
+  $('#entries-search').classList.toggle('hidden', entries.length < 6 && !STATE.search);
 
   const q = fold(STATE.search);
   const list = entries
@@ -831,7 +838,7 @@ function renderClients() {
     }
     return `<div class="row ${c.archived ? 'opacity-60' : ''}" data-id="${esc(c.id)}">
       <div class="flex-1 min-w-0">
-        <div class="flex items-center gap-2 flex-wrap"><span class="font-medium">${esc(c.name)}</span>${tags}</div>
+        <div class="flex items-center gap-2 flex-wrap"><span class="dot" style="background:${clientColor(c)}"></span><span class="font-medium">${esc(c.name)}</span>${tags}</div>
         <div class="text-xs text-zinc-500">${FR(c.rate, 0)} €/h · ${n} prestation${n > 1 ? 's' : ''} au total · ${HOURS(monthMin.get(c.id) || 0)} ce mois${REAL(monthReal.get(c.id), monthMin.get(c.id)) ? ` (${REAL(monthReal.get(c.id), monthMin.get(c.id))})` : ''}</div>
       </div>
       <div class="flex items-center">${actions}</div>
@@ -1098,13 +1105,12 @@ function renderPilotagePanel() {
     const who = p.me?.user?.display_name || p.me?.display_name || p.me?.name || p.me?.user?.name || p.me?.email || '';
     const c = pilotageCounts();
     const last = p.lastSync;
-    box.innerHTML = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-      <div class="stat"><dt>Connecté</dt><dd class="truncate">${esc(who || 'Oui')}</dd></div>
+    box.innerHTML = `<div class="grid grid-cols-3 gap-2">
       <div class="stat"><dt>Projets</dt><dd>${p.projects.length}</dd></div>
-      <div class="stat"><dt>Ce mois · envoyées</dt><dd>${c.ok} / ${c.total}</dd></div>
-      <div class="stat"><dt>Prêtes à partir</dt><dd class="${pilotageQueue() ? 'text-blue-700' : ''}">${pilotageQueue()}</dd></div>
+      <div class="stat"><dt>Envoyées</dt><dd>${c.ok} / ${c.total}</dd></div>
+      <div class="stat"><dt>Prêtes</dt><dd class="${pilotageQueue() ? 'text-blue-700' : ''}">${pilotageQueue()}</dd></div>
     </div>
-    <p class="text-xs text-zinc-500 mt-2">Dernière synchronisation : ${esc(fmt(last?.at))}${last ? ` · ${last.sent || 0} envoyée(s), ${last.deleted || 0} retirée(s), ${last.errors || 0} erreur(s)` : ''} · projets lus le ${esc(fmt(p.refreshedAt))}.</p>
+    <p class="text-xs text-zinc-500 mt-2">${who ? `Connecté : ${esc(who)} · ` : 'Connecté · '}Dernière synchronisation : ${esc(fmt(last?.at))}${last ? ` · ${last.sent || 0} envoyée(s), ${last.deleted || 0} retirée(s), ${last.errors || 0} erreur(s)` : ''} · projets lus le ${esc(fmt(p.refreshedAt))}.</p>
     ${c.error ? `<p class="text-xs text-red-700 mt-1">${c.error} prestation(s) refusée(s) par Pilotage ce mois : touchez leur pastille rouge pour voir le motif et les renvoyer.</p>` : ''}
     ${c.skipped ? `<p class="text-xs text-amber-800 mt-1">${c.skipped} prestation(s) Nessy sans projet ou au forfait : non envoyée(s).</p>` : ''}`;
   }

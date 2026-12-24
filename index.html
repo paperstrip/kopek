@@ -4,12 +4,20 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta http-equiv="Cache-Control" content="no-cache, must-revalidate">
-<meta name="theme-color" content="#fafafa">
+<meta name="theme-color" content="#ffffff">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Kopek">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="./icon.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
 <script>
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-23-10';
+  window.KOPEK_VERSION = '2026-12-24-01';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -29,9 +37,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-23-10">
+<link rel="stylesheet" href="./styles.css?v=2026-12-24-01">
 </head>
-<body class="min-h-screen bg-zinc-50 text-zinc-900 font-sans antialiased">
+<body class="min-h-screen text-zinc-900 font-sans antialiased">
 
 <!-- ================= CONNEXION ================= -->
 <div id="login-screen" class="min-h-screen flex items-center justify-center px-4">
@@ -59,18 +67,18 @@
 </div>
 
 <!-- ================= APPLICATION ================= -->
-<div id="app-screen" class="hidden min-h-screen pb-24 sm:pb-10">
+<div id="app-screen" class="hidden min-h-screen pb-40 sm:pb-10">
 
-  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-zinc-200">
+  <header class="app-header">
     <div class="wrap h-14 flex items-center gap-4">
       <div class="flex items-center gap-2 flex-none">
         <span class="logo-mark"></span>
         <span class="font-semibold tracking-tight">Kopek</span>
       </div>
-      <nav class="flex items-center gap-1 text-sm" aria-label="Sections">
-        <button data-view="dashboard" class="nav-link"><span class="hidden sm:inline">Tableau de bord</span><span class="sm:hidden">Temps</span></button>
-        <button data-view="money" class="nav-link">Argent</button>
-        <button data-view="clients" class="nav-link">Clients</button>
+      <nav class="tabbar" aria-label="Sections">
+        <button data-view="dashboard" class="nav-link"><span class="nav-ico"><span data-icon="clock"></span></span>Temps</button>
+        <button data-view="money" class="nav-link"><span class="nav-ico"><span data-icon="wallet"></span></span>Argent</button>
+        <button data-view="clients" class="nav-link"><span class="nav-ico"><span data-icon="users"></span></span>Clients</button>
       </nav>
       <div class="ml-auto flex items-center gap-2">
         <button id="btn-new-entry" class="btn btn-primary hidden sm:inline-flex"><span data-icon="plus"></span>Nouvelle prestation</button>
@@ -97,7 +105,7 @@
     <div class="flex items-center justify-between gap-3">
       <div class="flex items-center gap-1">
         <button id="prev-month" class="btn-icon" aria-label="Mois précédent"><span data-icon="chevron-left"></span></button>
-        <h1 id="period-title" class="text-base sm:text-lg font-semibold w-36 sm:w-44 text-center tabular-nums"></h1>
+        <h1 id="period-title" class="text-lg sm:text-xl font-semibold tracking-tight px-1 truncate"></h1>
         <button id="next-month" class="btn-icon" aria-label="Mois suivant"><span data-icon="chevron-right"></span></button>
         <button id="this-month" class="btn btn-ghost text-sm hidden">Mois en cours</button>
       </div>
@@ -108,21 +116,25 @@
       </div>
     </div>
 
-    <section class="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-4">
-      <div class="panel p-3 sm:p-5 col-span-2 sm:col-span-1">
-        <div class="kpi-label">À facturer</div>
-        <div id="kpi-total" class="kpi-value">—</div>
-        <div id="kpi-total-sub" class="kpi-sub"></div>
-      </div>
-      <div class="panel p-3 sm:p-5">
-        <div class="kpi-label">Heures facturables</div>
-        <div id="kpi-hours" class="kpi-value">—</div>
-        <div id="kpi-hours-sub" class="kpi-sub"></div>
-      </div>
-      <div class="panel p-3 sm:p-5">
-        <div id="kpi-forecast-label" class="kpi-label">Prévision fin de mois</div>
-        <div id="kpi-forecast" class="kpi-value text-zinc-500">—</div>
-        <div id="kpi-forecast-sub" class="kpi-sub"></div>
+    <section class="hero-card">
+      <div class="sm:flex sm:items-end sm:justify-between sm:gap-10">
+        <div class="min-w-0">
+          <div class="hero-label">À facturer ce mois</div>
+          <div id="kpi-total" class="text-4xl sm:text-5xl font-semibold tabular-nums tracking-tight mt-1">—</div>
+          <div id="kpi-total-sub" class="hero-sub"></div>
+        </div>
+        <div class="grid grid-cols-2 gap-4 sm:gap-10 mt-5 pt-4 sm:mt-0 sm:pt-0 border-t border-zinc-900/10 sm:border-0">
+          <div class="min-w-0">
+            <div class="hero-label">Heures facturables</div>
+            <div id="kpi-hours" class="hero-stat">—</div>
+            <div id="kpi-hours-sub" class="hero-sub"></div>
+          </div>
+          <div class="min-w-0">
+            <div id="kpi-forecast-label" class="hero-label">Prévision fin de mois</div>
+            <div id="kpi-forecast" class="hero-stat">—</div>
+            <div id="kpi-forecast-sub" class="hero-sub"></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -183,7 +195,7 @@
           <p id="nessy-forecast" class="hidden text-sm mt-1"></p>
           <div class="mt-4">
             <div class="relative h-2 rounded-full bg-zinc-100 overflow-hidden">
-              <div id="nessy-bar" class="absolute inset-y-0 left-0 bg-blue-600 rounded-full transition-all duration-500" style="width:0%"></div>
+              <div id="nessy-bar" class="absolute inset-y-0 left-0 bg-zinc-900 rounded-full transition-all duration-500" style="width:0%"></div>
               <div id="nessy-tick" class="absolute inset-y-0 w-px bg-white"></div>
             </div>
             <div class="relative h-4 mt-1.5 text-[11px] text-zinc-500 tabular-nums">
@@ -223,7 +235,7 @@
   <main id="view-clients" class="hidden wrap py-6 space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 class="text-lg font-semibold">Clients</h1>
+        <h1 class="text-lg sm:text-xl font-semibold tracking-tight">Clients</h1>
         <p class="text-sm text-zinc-500">Tarif par défaut proposé à chaque nouvelle prestation.</p>
       </div>
       <div class="flex gap-2">
@@ -236,18 +248,21 @@
     </section>
 
     <section class="panel p-5" id="pilotage-panel">
-      <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="font-semibold">Pilotage (Nessy)</h2>
-          <p class="text-sm text-zinc-500">Touchez « Envoyer à Pilotage » sur une prestation Nessy , cochez-en plusieurs dans la liste, ou envoyez d'un coup toutes celles du mois affiché.</p>
+          <h2 class="font-semibold">Pilotage · Nessy</h2>
+          <p class="text-sm text-zinc-500">Envoi de vos prestations Nessy vers Pilotage.</p>
         </div>
-        <div class="flex flex-wrap gap-2"><button id="btn-token" class="btn btn-ghost">Jeton d'envoi</button><button id="btn-pilotage-sync" class="btn btn-secondary">Actualiser les projets</button><button id="btn-send-all" class="btn btn-primary hidden"></button></div>
+        <div class="flex flex-wrap gap-2 w-full sm:w-auto"><button id="btn-send-all" class="btn btn-primary hidden flex-1 sm:flex-none justify-center"></button><button id="btn-pilotage-sync" class="btn btn-secondary flex-1 sm:flex-none justify-center">Actualiser les projets</button></div>
       </div>
       <div id="pilotage-status" class="mt-4 text-sm"></div>
       <div id="pilotage-log" class="mt-4"></div>
-      <details class="mt-4 text-xs text-zinc-500">
-        <summary class="cursor-pointer select-none hover:text-zinc-800">Identifiant de votre compte (pour l'installation du relais)</summary>
-        <div class="mt-2 flex items-center gap-2"><code id="pilotage-uid" class="px-2 py-1 rounded bg-zinc-100 text-zinc-800 break-all"></code><button id="pilotage-uid-copy" class="btn btn-ghost h-7 px-2 text-xs">Copier</button></div>
+      <details class="mt-4 text-sm text-zinc-500">
+        <summary class="cursor-pointer select-none hover:text-zinc-800">Réglages et aide</summary>
+        <p class="mt-3 text-xs leading-relaxed">Pour envoyer : touchez « Envoyer à Pilotage » sur une prestation Nessy, cochez-en plusieurs dans la liste, ou utilisez « Tout envoyer » pour le mois affiché.</p>
+        <div class="mt-3"><button id="btn-token" class="btn btn-secondary">Jeton d'envoi</button></div>
+        <div class="mt-3 text-xs">Identifiant de votre compte (pour l'installation du relais)</div>
+        <div class="mt-1 flex items-center gap-2"><code id="pilotage-uid" class="px-2 py-1 rounded bg-zinc-100 text-zinc-800 break-all text-xs"></code><button id="pilotage-uid-copy" class="btn btn-ghost h-7 px-2 text-xs">Copier</button></div>
       </details>
     </section>
   </main>
@@ -299,7 +314,7 @@
   </main>
 
   <!-- Bouton flottant mobile -->
-  <button id="fab-new-entry" class="sm:hidden fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 btn btn-primary shadow-lg h-12 px-5 rounded-full"><span data-icon="plus"></span>Prestation</button>
+  <button id="fab-new-entry" class="fab sm:hidden" aria-label="Nouvelle prestation"><span data-icon="plus"></span></button>
 </div>
 
 <!-- ================= FENÊTRES · ARGENT ================= -->
@@ -594,9 +609,9 @@
 <!-- Relevé imprimable : invisible à l'écran, seul visible à l'impression -->
 <div id="print-sheet" aria-hidden="true"></div>
 
-<div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
+<div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(9.5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-23-10"></script>
-<script type="module" src="./app.js?v=2026-12-23-10"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-24-01"></script>
+<script type="module" src="./app.js?v=2026-12-24-01"></script>
 </body>
 </html>
