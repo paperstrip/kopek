@@ -222,6 +222,31 @@ export function planMonth(invoices, year, costs) {
 }
 
 /**
+ * Avance personnelle à récupérer : des cotisations ou des frais pro payés avec
+ * le compte privé. Chaque mois, on reprend ce que les comptes peuvent rendre :
+ * la part cotisations (déjà payées) et la part frais, moins les débits encore
+ * attendus (`keep`). Le solde se reporte tout seul sur les mois suivants.
+ */
+export function advancePlan(advance, totals, keepNow = 0, keepNext = keepNow) {
+  const num = (v) => Number(v) || 0;
+  const takes = advance?.takes || [];
+  const done = (k) => takes.reduce((s, t) => s + num(t[k]), 0);
+  const total = num(advance?.social) + num(advance?.fees);
+  const left = { social: Math.max(0, num(advance?.social) - done('social')), fees: Math.max(0, num(advance?.fees) - done('fees')) };
+  const cap = (keep) => ({ social: Math.max(0, num(totals.social)), fees: Math.max(0, num(totals.fees) - keep) });
+  const now = cap(keepNow);
+  const take = { social: Math.min(left.social, now.social), fees: Math.min(left.fees, now.fees) };
+  const schedule = [];
+  let s = left.social, x = left.fees;
+  for (let i = 0; i < 36 && s + x > 0.005; i++) {
+    const c = cap(i ? keepNext : keepNow), a = Math.min(s, c.social), b = Math.min(x, c.fees);
+    if (i && a + b < 0.005) break;
+    schedule.push(a + b); s -= a; x -= b;
+  }
+  return { total, left, remaining: left.social + left.fees, take, amount: take.social + take.fees, schedule, stuck: s + x > 0.005 };
+}
+
+/**
  * Réglages proposés selon le type de frais, volontairement prudents et toujours
  * modifiables. Le premier motif trouvé dans le nom gagne : du plus précis au plus général.
  */

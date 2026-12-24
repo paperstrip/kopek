@@ -7,11 +7,11 @@
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-24-01';
+import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, advancePlan, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-24-02';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
-  const M = { profile: withDefaults(), expenses: [], receipts: [], trips: [], loaded: false, editing: null, mode: 'forecast', source: null, tab: 'month' };
+  const M = { profile: withDefaults(), advance: null, expenses: [], receipts: [], trips: [], loaded: false, editing: null, mode: 'forecast', source: null, tab: 'month' };
   const uid = () => STATE.user.uid;
   const PERIODS = { month: 'par mois', quarter: 'par trimestre', year: 'par an', once: 'une seule fois' };
   const monthKey = () => `${STATE.year}-${String(STATE.month + 1).padStart(2, '0')}`;
@@ -26,15 +26,15 @@ export function createMoney(h) {
       fn(list); render();
     }, (err) => showError(label, err));
     return [
-      listen('kopek_finance', ([d]) => { M.profile = withDefaults(d?.profile); M.expenses = d?.expenses || []; M.loaded = true; offerImport(); }, 'Lecture des frais impossible'),
+      listen('kopek_finance', ([d]) => { M.profile = withDefaults(d?.profile); M.expenses = d?.expenses || []; M.advance = d?.advance || null; M.loaded = true; offerImport(); }, 'Lecture des frais impossible'),
       listen('kopek_receipts', (l) => { M.receipts = l.sort((a, b) => b.day.localeCompare(a.day)); }, 'Lecture des versements impossible'),
       listen('kopek_trips', (l) => { M.trips = l.sort((a, b) => b.day.localeCompare(a.day)); }, 'Lecture des kilomètres impossible'),
     ];
   }
-  function teardown() { M.profile = withDefaults(); M.expenses = []; M.receipts = []; M.trips = []; M.loaded = false; }
+  function teardown() { M.advance = null; M.profile = withDefaults(); M.expenses = []; M.receipts = []; M.trips = []; M.loaded = false; }
   const saveFinance = (data) => {
     Object.assign(M, data);
-    background(fs.setDoc(fs.doc(fs.db, 'kopek_finance', uid()), { userId: uid(), profile: M.profile, expenses: M.expenses }), 'Enregistrement impossible');
+    background(fs.setDoc(fs.doc(fs.db, 'kopek_finance', uid()), { userId: uid(), profile: M.profile, expenses: M.expenses, advance: M.advance || null }), 'Enregistrement impossible');
     render();
   };
   const add = (name, data) => background(fs.setDoc(fs.doc(fs.collection(fs.db, name)), { userId: uid(), ...data }), 'Enregistrement impossible');
@@ -162,6 +162,61 @@ export function createMoney(h) {
     };
   }
 
+  /** Avance personnelle : ce que les comptes peuvent rendre ce mois, et la suite. */
+  function advanceBox(car, t, live) {
+    const a = M.advance;
+    if (!a) return `<section class="panel p-5"><h2 class="font-semibold">Avance à récupérer</h2>
+      <p class="text-sm text-zinc-500 mt-1">Vous avez payé des cotisations ou des frais pro avec votre compte privé ? Kopek calcule combien reprendre chaque mois.</p>
+      <button type="button" class="btn btn-secondary mt-3" id="m-advance">Encoder une avance</button></section>`;
+    const now = new Date(), cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`, mk = monthKey();
+    const dated = M.expenses.filter((x) => (x.car || Number(x.pro) > 0) && x.period === 'month' && x.dueDay).map((x) => ({ ...x, paid: expenseMonthly(x, M.profile, car.pct).paid }));
+    const sum = (l) => l.reduce((s, x) => s + x.paid, 0);
+    const soon = mk < cur ? [] : mk > cur ? dated : dated.filter((x) => Number(x.dueDay) >= now.getDate());
+    const p = advancePlan(a, t, sum(soon), sum(dated));
+    const taken = (a.takes || []).filter((x) => x.month === mk).reduce((s, x) => s + (x.social || 0) + (x.fees || 0), 0);
+    const row = (label, value, note) => `<div class="flex justify-between gap-3 text-sm py-1.5"><span class="min-w-0">${label}${note ? `<span class="block text-xs text-zinc-500">${note}</span>` : ''}</span><span class="tabular-nums whitespace-nowrap font-medium">${value}</span></div>`;
+    const pct = p.total > 0 ? Math.min(100, (1 - p.remaining / p.total) * 100) : 0;
+    const head = `<section id="m-advance-box" class="panel p-5"><div class="flex items-baseline justify-between gap-3"><h2 class="font-semibold">Avance à récupérer</h2><span class="text-lg font-semibold tabular-nums whitespace-nowrap">${EUR(p.remaining)}</span></div>
+      <p class="text-xs text-zinc-500 tabular-nums mt-0.5">${EUR(p.total - p.remaining)} récupérés sur ${EUR(p.total)}</p>
+      <div class="h-1.5 rounded-full bg-zinc-100 mt-2 mb-3 overflow-hidden" role="img" aria-label="Part déjà récupérée"><div class="h-full rounded-full bg-emerald-500" style="width:${pct}%"></div></div>`;
+    const foot = `<div class="flex flex-wrap gap-2 mt-3"><button type="button" class="btn btn-ghost -ml-3" id="m-advance">Modifier</button></div></section>`;
+    if (p.remaining < 0.005) return `${head}<p class="text-sm text-emerald-800">Tout est récupéré. Suivez simplement la répartition du mois.</p>${foot}`;
+    if (taken > 0.005) return `${head}${row('Récupéré ce mois', EUR(taken))}<p class="text-xs text-zinc-500 mt-1">Le solde sera proposé le mois prochain.</p>
+      <div class="flex flex-wrap gap-2 mt-3"><button type="button" class="btn btn-ghost -ml-3" id="m-advance">Modifier</button><button type="button" class="btn btn-ghost" id="m-advance-undo">Annuler la reprise du mois</button></div></section>`;
+    const n = p.schedule.length, last = new Date(STATE.year, STATE.month + n - 1, 1);
+    const plan = p.stuck ? 'À ce rythme, les comptes ne rendent pas tout : le solde est à reprendre sur votre part « pour vivre », quand vous le pouvez.'
+      : n <= 1 ? 'Tout peut être repris ce mois.'
+      : `Lissé sur ${n} mois : ${p.schedule.map((v) => EUR(v, 0)).join(' · ')}. Soldé en ${MONTHS[last.getMonth()].toLowerCase()} ${last.getFullYear()}, si vos mois se ressemblent.`;
+    return `${head}<div class="text-sm font-medium">À reprendre ce mois</div>
+      ${p.take.social > 0.005 ? row('Du compte cotisations', EUR(p.take.social), 'Cotisations déjà payées par votre compte privé') : ''}
+      ${p.take.fees > 0.005 ? row('Du compte pro', EUR(p.take.fees), soon.length ? `Après ${EUR(sum(soon))} gardés pour ${soon.map((x) => `${esc(x.name)} (le ${x.dueDay})`).join(', ')}` : 'Frais déjà payés par votre compte privé') : ''}
+      ${p.amount > 0.005 ? `<div class="flex justify-between gap-3 py-2 mt-1 border-t border-zinc-100 font-semibold"><span>Vers votre compte privé, en tout</span><span id="m-advance-total" class="tabular-nums whitespace-nowrap">${EUR(live + p.amount)}</span></div>
+        <p class="text-xs text-zinc-500">${EUR(live)} pour vivre + ${EUR(p.amount)} d'avance.</p>` : '<p class="text-sm text-zinc-500 py-1">Rien à reprendre ce mois : les comptes doivent garder leur argent.</p>'}
+      <p class="text-xs text-zinc-500 mt-2">${plan}</p>
+      ${p.amount > 0.005 ? `<div class="flex items-end gap-2 mt-3"><div class="flex-1 min-w-0"><label for="m-advance-amount" class="field-label">Montant repris (€)</label><input id="m-advance-amount" class="field" type="text" inputmode="decimal" autocomplete="off" value="${amountInput(Math.round(p.amount * 100) / 100)}" data-social="${p.left.social}" data-fees="${p.left.fees}" /></div><button type="button" class="btn btn-primary" id="m-advance-take">C'est repris</button></div>` : ''}
+      ${foot}`;
+  }
+  function openAdvance() {
+    const a = M.advance;
+    $('#a-social').value = amountInput(a?.social || ''); $('#a-fees').value = amountInput(a?.fees || '');
+    $('#a-delete').classList.toggle('hidden', !a);
+    openModal('#advance-modal', '#a-social');
+  }
+  function submitAdvance(e) {
+    e.preventDefault();
+    const social = parseAmount($('#a-social').value) || 0, fees = parseAmount($('#a-fees').value) || 0;
+    if (!(social + fees > 0)) { toast('Indiquez au moins un montant'); return; }
+    saveFinance({ advance: { social, fees, takes: M.advance?.takes || [] } });
+    closeModals(); toast('Avance enregistrée');
+  }
+  function takeAdvance() {
+    const el = $('#m-advance-amount'), amount = parseAmount(el.value), ls = Number(el.dataset.social), lf = Number(el.dataset.fees);
+    if (!(amount > 0)) { toast('Indiquez le montant repris'); return; }
+    const social = Math.min(amount, ls), fees = Math.min(amount - social, lf), before = M.advance;
+    saveFinance({ advance: { ...before, takes: [...(before.takes || []), { month: monthKey(), social, fees }] } });
+    toast(`${EUR(social + fees)} repris`, { label: 'Annuler', run: () => saveFinance({ advance: before }) });
+  }
+
   /** Réserve du compte pro : les débits tombent souvent avant le paiement des clients. */
   const USUAL = ['Leasing voiture', 'Internet + télévision', 'Comptable', 'RC pro', 'Téléphone', 'Carburant'];
   function reserveBox(car, fees) {
@@ -221,10 +276,14 @@ export function createMoney(h) {
             <div class="h-1.5 rounded-full bg-zinc-100 mt-2 overflow-hidden" role="img" aria-label="Part déjà reçue"><div class="h-full rounded-full bg-emerald-500" style="width:${t.total > 0 ? Math.min(100, received / t.total * 100) : 0}%"></div></div>
             <div class="mt-1">${invoices}</div>${other}${receipts}
           </section>
+          ${advanceBox(ctx.car, t, plan.live)}
           ${reserveBox(ctx.car, t.fees)}
         </div></div>`;
     }
     $('#m-other').addEventListener('click', () => openReceipt(null));
+    $('#m-advance')?.addEventListener('click', openAdvance);
+    $('#m-advance-take')?.addEventListener('click', takeAdvance);
+    $('#m-advance-undo')?.addEventListener('click', () => saveFinance({ advance: { ...M.advance, takes: M.advance.takes.filter((x) => x.month !== monthKey()) } }));
     $('#m-configure')?.addEventListener('click', () => openConfig({ communal: null, tripDays: null, tripKm: null, expenses: USUAL.map((name) => ({ name, amount: null, dueDay: null })) }));
     $$('[data-got]').forEach((b) => b.addEventListener('click', () => openReceipt(plan.rows[Number(b.dataset.got)])));
   }
@@ -483,6 +542,12 @@ export function createMoney(h) {
     for (const id of ['#x-pro', '#x-vat', '#x-car']) $(id).addEventListener('input', () => { M.touched = true; refreshExpense(); });
     $('#expense-form').addEventListener('submit', submitExpense);
     $('#profile-form').addEventListener('submit', submitProfile);
+    $('#advance-form').addEventListener('submit', submitAdvance);
+    $('#a-delete').addEventListener('click', () => {
+      const before = M.advance;
+      saveFinance({ advance: null });
+      closeModals(); toast('Avance supprimée', { label: 'Annuler', run: () => saveFinance({ advance: before }) });
+    });
     $('#x-delete').addEventListener('click', () => {
       const before = M.expenses;
       saveFinance({ expenses: before.filter((x) => x.id !== M.editing) });

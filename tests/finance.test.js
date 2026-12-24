@@ -122,3 +122,18 @@ test('voiture : trajets habituels rapportés aux km annuels', () => {
   near(F.carUsage({ ...q, carMonths: { '2026-12': 2300 } }, [], 2026).pct, 50);
   near(F.carUsage({ ...q, carMonths: { '2026-12': 2000 } }, [{ day: '2026-12-22', km: 1000 }], 2026).pct, 50);
 });
+
+test('avance : reprise sur les cotisations et sur les frais, lissée sur plusieurs mois', () => {
+  const a = { social: 1439.06, fees: 910.94, takes: [] };
+  const p = F.advancePlan(a, { social: 846.86, fees: 732.25 }, 455.47, 455.47);
+  assert.equal(Math.round(p.take.social * 100), 84686);
+  assert.equal(Math.round(p.take.fees * 100), 27678);
+  assert.equal(p.schedule.length, 4);
+  assert.equal(p.stuck, false);
+  assert.equal(Math.round(p.schedule.reduce((s, v) => s + v, 0) * 100), 235000);
+  const q = F.advancePlan({ ...a, takes: [{ month: '2027-01', social: 846.86, fees: 276.78 }] }, { social: 846.86, fees: 732.25 }, 0);
+  assert.equal(Math.round(q.remaining * 100), 122636);
+  assert.equal(Math.round(q.amount * 100), 122636);
+  assert.equal(F.advancePlan(null, { social: 10, fees: 10 }).remaining, 0);
+  assert.equal(F.advancePlan({ fees: 500 }, { social: 100, fees: 200 }, 200).stuck, true);
+});

@@ -17,7 +17,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-24-01';
+  window.KOPEK_VERSION = '2026-12-24-02';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -37,7 +37,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-24-01">
+<link rel="stylesheet" href="./styles.css?v=2026-12-24-02">
 </head>
 <body class="min-h-screen text-zinc-900 font-sans antialiased">
 
@@ -335,6 +335,21 @@
   </form>
 </div>
 
+<div id="advance-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="a-title">
+  <div class="modal-backdrop" data-close></div>
+  <form id="advance-form" class="modal-panel" novalidate>
+    <div class="modal-head"><h3 id="a-title" class="font-semibold">Avance à récupérer</h3><button type="button" class="btn-icon" data-close aria-label="Fermer"><span data-icon="x"></span></button></div>
+    <div class="modal-body space-y-4">
+      <p class="text-sm text-zinc-500">Ce que vous avez payé avec votre compte privé pour votre activité. Kopek propose chaque mois ce que vos comptes peuvent rendre, et reporte le solde sur les mois suivants.</p>
+      <div><label for="a-social" class="field-label">Cotisations sociales payées en privé (€)</label><input id="a-social" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="ex. 900" />
+        <p class="text-xs text-zinc-500 mt-1">Reprises sur le compte cotisations : cet argent y est mis de côté pour une échéance déjà payée.</p></div>
+      <div><label for="a-fees" class="field-label">Frais pro payés en privé, TVA comprise (€)</label><input id="a-fees" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="ex. 910,94" />
+        <p class="text-xs text-zinc-500 mt-1">Repris sur le compte pro, en gardant de quoi payer les débits datés encore à venir.</p></div>
+    </div>
+    <div class="modal-foot"><button type="button" id="a-delete" class="btn btn-ghost text-red-700 mr-auto hidden">Supprimer</button><button type="button" class="btn btn-secondary" data-close>Annuler</button><button type="submit" class="btn btn-primary">Enregistrer</button></div>
+  </form>
+</div>
+
 <div id="import-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="i-title">
   <div class="modal-backdrop" data-close></div>
   <form id="import-form" class="modal-panel" novalidate>
@@ -611,7 +626,7 @@
 
 <div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(9.5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-24-01"></script>
-<script type="module" src="./app.js?v=2026-12-24-01"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-24-02"></script>
+<script type="module" src="./app.js?v=2026-12-24-02"></script>
 </body>
 </html>
