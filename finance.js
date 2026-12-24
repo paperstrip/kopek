@@ -110,6 +110,23 @@ export function carDeductRate(profile, year) {
  * sur les mois connus des autres années, puis les trajets habituels rapportés aux
  * km annuels, puis la part estimée. Un mois sans trajet encodé compte les habituels.
  */
+/**
+ * Km roulés par mois d'après les relevés du compteur ({ 'AAAA-MM-JJ': km }) :
+ * dernier relevé du mois moins le dernier du mois précédent. Un mois sans
+ * relevé le mois d'avant est ignoré : on n'en connaît qu'une partie.
+ */
+export function odometerMonths(days) {
+  const keys = Object.keys(days || {}).sort(), out = {};
+  const months = [...new Set(keys.map((k) => k.slice(0, 7)))];
+  const last = (m) => days[keys.filter((k) => k.startsWith(m)).pop()];
+  for (let i = 1; i < months.length; i++) {
+    const [y, mo] = months[i].split('-').map(Number), prev = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
+    if (months[i - 1] !== prev) continue;
+    const km = last(months[i]) - last(prev);
+    if (km > 0) out[months[i]] = km;
+  }
+  return out;
+}
 export const routineKm = (p) => (Number(p.tripDays) || 0) * (Number(p.tripKm) || 0) * (Number(p.tripWeeks) || 0);
 export function carUsage(profile, trips, year) {
   const all = Object.entries(profile.carMonths || {}).filter(([, km]) => Number(km) > 0);

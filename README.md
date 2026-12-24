@@ -158,3 +158,24 @@ l'ancienne dans Pilotage.
 ```bash
 cd functions && npm install && npm test
 ```
+
+## Voiture connectée (BMW CarData)
+
+Kopek peut relever tout seul le compteur d'une BMW et en déduire les trajets.
+
+- La tâche GitHub « Relevé BMW » tourne toutes les heures (`functions/bmw-job.js`,
+  règles dans `functions/bmw-core.js`). Elle utilise les secrets déjà créés pour
+  Pilotage : `FIREBASE_SERVICE_ACCOUNT` et `PILOTAGE_OWNER_UID`.
+- Connexion : Kopek → Argent → Frais → Voiture → « Connecter ma BMW ». Il faut
+  l'« ID client » créé sur My BMW → BMW CarData, avec « CarData API » activé.
+  Kopek affiche ensuite un code à valider chez BMW. Aucun mot de passe BMW n'est
+  demandé.
+- Les jetons BMW sont rangés dans `kopek_private`, illisible depuis un
+  navigateur. Le compteur et les trajets vont dans `kopek_car`.
+- BMW limite l'API à 50 appels par jour : un relevé par heure en consomme 24.
+  Deux trajets terminés dans la même heure sont comptés comme un seul.
+- Les km totaux d'un mois terminé remplacent l'estimation annuelle dès que le
+  mois précédent a aussi été relevé. Un chiffre saisi à la main garde la priorité.
+- Un trajet relevé devient professionnel d'un toucher sur « Pro ».
+- GitHub suspend les tâches planifiées d'un dépôt sans activité pendant 60 jours :
+  relancez « Relevé BMW » depuis l'onglet Actions si le compteur ne bouge plus.

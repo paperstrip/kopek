@@ -1,0 +1,46 @@
+# Relevé du compteur et des trajets de la voiture (BMW CarData) vers Kopek.
+# Tourne toutes les heures ; « Connexion » se lance depuis Kopek pour lier la voiture.
+# Secrets requis : FIREBASE_SERVICE_ACCOUNT et PILOTAGE_OWNER_UID (les mêmes que Pilotage).
+# BMW limite l'API à 50 appels par jour : 24 relevés en consomment 24.
+name: Relevé BMW
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Que faire ?
+        type: choice
+        options:
+          - Relevé
+          - Connexion
+        default: Relevé
+
+# Le jeton BMW ne sert qu'une fois : jamais deux relevés en même temps.
+concurrency:
+  group: bmw-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Dépendances
+        working-directory: functions
+        run: npm install --no-audit --no-fund
+      - name: Relever
+        working-directory: functions
+        run: node bmw-job.js
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          PILOTAGE_OWNER_UID: ${{ secrets.PILOTAGE_OWNER_UID }}
+          BMW_MODE: ${{ inputs.mode }}

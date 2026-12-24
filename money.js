@@ -7,11 +7,11 @@
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, advancePlan, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-24-04';
+import { scaleFor, withDefaults, carUsage, odometerMonths, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, advancePlan, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-24-05';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
-  const M = { profile: withDefaults(), advance: null, expenses: [], receipts: [], trips: [], loaded: false, editing: null, mode: 'forecast', source: null, tab: 'month' };
+  const M = { profile: withDefaults(), advance: null, bmw: null, expenses: [], receipts: [], trips: [], loaded: false, editing: null, mode: 'forecast', source: null, tab: 'month' };
   const uid = () => STATE.user.uid;
   const PERIODS = { month: 'par mois', quarter: 'par trimestre', year: 'par an', once: 'une seule fois' };
   const monthKey = () => `${STATE.year}-${String(STATE.month + 1).padStart(2, '0')}`;
@@ -28,10 +28,11 @@ export function createMoney(h) {
     return [
       listen('kopek_finance', ([d]) => { M.profile = withDefaults(d?.profile); M.expenses = d?.expenses || []; M.advance = d?.advance || null; M.loaded = true; offerImport(); }, 'Lecture des frais impossible'),
       listen('kopek_receipts', (l) => { M.receipts = l.sort((a, b) => b.day.localeCompare(a.day)); }, 'Lecture des versements impossible'),
+      listen('kopek_car', ([d]) => { M.bmw = d || null; }, 'Lecture de la voiture impossible'),
       listen('kopek_trips', (l) => { M.trips = l.sort((a, b) => b.day.localeCompare(a.day)); }, 'Lecture des kilomètres impossible'),
     ];
   }
-  function teardown() { M.advance = null; M.profile = withDefaults(); M.expenses = []; M.receipts = []; M.trips = []; M.loaded = false; }
+  function teardown() { M.advance = null; M.bmw = null; M.profile = withDefaults(); M.expenses = []; M.receipts = []; M.trips = []; M.loaded = false; }
   const saveFinance = (data) => {
     Object.assign(M, data);
     background(fs.setDoc(fs.doc(fs.db, 'kopek_finance', uid()), { userId: uid(), profile: M.profile, expenses: M.expenses, advance: M.advance || null }), 'Enregistrement impossible');
@@ -45,10 +46,16 @@ export function createMoney(h) {
   };
 
   // ---------- Calculs ----------
+  /** Km totaux par mois : ceux du compteur BMW (mois terminés), corrigés par ce que vous avez saisi. */
+  function carMonths() {
+    const now = new Date(), cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const auto = Object.fromEntries(Object.entries(odometerMonths(M.bmw?.days)).filter(([k]) => k < cur));
+    return { ...auto, ...M.profile.carMonths };
+  }
   function context(month) {
     const year = Number(month.slice(0, 4));
     const scale = scaleFor(year);
-    const car = carUsage(M.profile, M.trips, year);
+    const car = carUsage({ ...M.profile, carMonths: carMonths() }, M.trips, year);
     const costs = monthlyExpenses(M.expenses, { ...M.profile, carDeduct: carDeductRate(M.profile, year) }, car.pct, month);
     const auto = h.yearlyRevenue();
     const planned = M.profile.revenue || auto;
@@ -326,10 +333,11 @@ export function createMoney(h) {
     const { car } = context(monthKey());
     const list = M.trips.filter((t) => t.day.startsWith(monthKey()));
     const usual = !list.length && routineKm(M.profile) > 0;
-    const pro = usual ? routineKm(M.profile) / 12 : list.reduce((s, t) => s + t.km, 0), all = Number(M.profile.carMonths[monthKey()]) || 0;
+    const pro = usual ? routineKm(M.profile) / 12 : list.reduce((s, t) => s + t.km, 0), all = Number(carMonths()[monthKey()]) || 0;
     $('#m-km-title').textContent = `Voiture · ${MONTHS[STATE.month].toLowerCase()} ${STATE.year}`;
     $('#m-km-pro').textContent = `${usual ? '≈ ' : ''}${FR(pro, usual || !(pro % 1) ? 0 : 1)} km`;
     if (document.activeElement !== $('#m-km-total')) $('#m-km-total').value = amountInput(all || '');
+    renderBmw();
     $('#m-km-share').textContent = all ? `${FR(Math.min(100, pro / all * 100), 0)} %` : car.source === 'routine' ? `${FR(car.pct, 0)} %` : '—';
     $('#m-km-note').textContent = all && pro > all ? 'Vos km professionnels dépassent les km totaux : vérifiez les deux chiffres.'
       : car.source === 'km' ? `Vos frais de voiture comptent pour ${FR(car.pct, 0)} % professionnels${car.months > 1 ? `, sur ${car.months} mois connus` : ''}.${all ? '' : ' Ajoutez les km totaux de ce mois pour affiner.'}`
@@ -339,6 +347,52 @@ export function createMoney(h) {
     $('#m-trips').innerHTML = list.map((t) => `<div class="row !px-0 !py-2" data-trip="${esc(t.id)}"><div class="flex-1 min-w-0 text-sm truncate">${esc(t.purpose)}<span class="text-xs text-zinc-500"> · ${day(t.day)}</span></div>
       <div class="text-sm tabular-nums">${FR(t.km, t.km % 1 ? 1 : 0)} km</div><button class="btn-icon-sm hover:text-red-600" data-del aria-label="Supprimer">${icon('trash')}</button></div>`).join('');
     $$('[data-trip]').forEach((row) => $('[data-del]', row).addEventListener('click', () => remove('kopek_trips', M.trips.find((t) => t.id === row.dataset.trip), 'Trajet')));
+  }
+
+  /** Voiture connectée (BMW CarData) : connexion, compteur relevé chaque heure, trajets du mois. */
+  function renderBmw() {
+    const b = M.bmw, box = $('#m-bmw');
+    const when = (v) => new Date(v).toLocaleString('fr-BE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const pending = b?.connect && new Date(b.connect.expiresAt) > new Date();
+    if (pending) {
+      box.innerHTML = `<div class="rounded-2xl bg-sky-50 px-4 py-3 text-sm"><div class="font-medium">Validez la connexion chez BMW</div>
+        <p class="text-xs text-zinc-600 mt-1">Ouvrez la page BMW, connectez-vous et entrez ce code. Valable jusqu'à ${new Date(b.connect.expiresAt).toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' })}.</p>
+        <div class="flex flex-wrap items-center gap-2 mt-2"><code id="m-bmw-code" class="px-3 py-1.5 rounded-lg bg-white text-lg font-semibold tracking-widest">${esc(b.connect.code)}</code>
+          <button type="button" class="btn btn-secondary" data-copy="${esc(b.connect.code)}">Copier</button><a class="btn btn-primary" href="${esc(b.connect.url)}" target="_blank" rel="noopener">Ouvrir BMW</a></div></div>`;
+      $('[data-copy]', box).addEventListener('click', (ev) => copyText(b.connect.code, ev.currentTarget));
+      return;
+    }
+    if (!b?.connected) {
+      box.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3" style="background:#eef5fa"><span class="text-sm min-w-0">${b?.error ? esc(b.error) : M.bmwWait ? 'Connexion en cours : le code BMW arrive dans une minute…' : 'Une BMW ? Kopek peut relever le compteur et vos trajets tout seul.'}</span>
+        <button type="button" class="btn btn-secondary" id="m-bmw-connect">${icon('car')}${b?.error ? 'Reconnecter' : 'Connecter ma BMW'}</button></div>`;
+      $('#m-bmw-connect').addEventListener('click', () => { $('#b-client').value = b?.setup?.clientId || ''; openModal('#bmw-modal', '#b-client'); });
+      return;
+    }
+    M.bmwWait = false;
+    const mk = monthKey(), days = Object.keys(b.days || {}).filter((k) => k.startsWith(mk)).sort();
+    const since = days.length ? b.days[days[days.length - 1]] - (odometerMonths(b.days)[mk] != null ? b.days[days[days.length - 1]] - odometerMonths(b.days)[mk] : b.days[days[0]]) : 0;
+    const trips = (b.trips || []).filter((t) => inputDate(new Date(t.end)) .startsWith(mk)).sort((x, y) => y.end.localeCompare(x.end));
+    const counted = (t) => M.trips.find((x) => x.bmwEnd === t.end);
+    box.innerHTML = `<div class="rounded-2xl px-4 py-3" style="background:#eef5fa"><div class="flex items-baseline justify-between gap-3"><span class="text-sm font-medium inline-flex items-center gap-2">${icon('car')}Compteur BMW</span><span class="font-semibold tabular-nums">${b.odometer != null ? `${FR(b.odometer, 0)} km` : '—'}</span></div>
+        <p class="text-xs text-zinc-600 mt-0.5">${b.readAt ? `Relevé le ${when(b.readAt)}` : 'Premier relevé en cours'}${days.length ? ` · ${FR(since, 0)} km roulés ce mois${odometerMonths(b.days)[mk] == null ? ` depuis le ${day(days[0])}` : ''}` : ''}</p>
+        ${b.error ? `<p class="text-xs text-amber-800 mt-1">${esc(b.error)}</p>` : ''}</div>
+      ${trips.length ? `<h3 class="text-sm font-medium mt-4">Trajets relevés ce mois</h3><p class="text-xs text-zinc-500">Touchez « Pro » pour compter un trajet comme professionnel.</p>` : ''}
+      ${trips.map((t, i) => `<div class="row !px-0 !py-2"><div class="flex-1 min-w-0 text-sm">${when(t.end)}${t.lat != null ? ` · <a class="underline text-zinc-500" href="https://www.openstreetmap.org/?mlat=${t.lat}&mlon=${t.lon}#map=15/${t.lat}/${t.lon}" target="_blank" rel="noopener">arrivée</a>` : ''}</div>
+        <div class="text-sm tabular-nums">${FR(t.km, 1)} km</div>${counted(t) ? '<span class="tag bg-emerald-50 text-emerald-800">Pro</span>' : `<button type="button" class="btn btn-secondary h-8 px-3 text-xs" data-bmw-pro="${i}">Pro</button>`}</div>`).join('')}`;
+    $$('[data-bmw-pro]', box).forEach((btn) => btn.addEventListener('click', () => {
+      const t = trips[Number(btn.dataset.bmwPro)];
+      add('kopek_trips', { day: inputDate(new Date(t.end)), km: t.km, purpose: 'Trajet relevé par la BMW', bmwEnd: t.end });
+      toast('Trajet compté comme professionnel');
+    }));
+  }
+  function submitBmw(e) {
+    e.preventDefault();
+    const clientId = $('#b-client').value.trim();
+    if (!/^[0-9a-f-]{30,40}$/i.test(clientId)) { toast('Collez l\'identifiant client affiché par BMW'); return; }
+    const saved = fs.setDoc(fs.doc(fs.db, 'kopek_car', uid()), { userId: uid(), setup: { clientId }, error: null, connect: null }, { merge: true });
+    closeModals();
+    // La tâche lit l'identifiant dans la base : on attend qu'il y soit avant de la lancer.
+    saved.then(() => h.launchWorkflow('bmw-sync.yml', { mode: 'Connexion' }, () => { M.bmwWait = true; render(); toast('Connexion lancée : le code BMW arrive dans une minute'); }), (err) => showError('Enregistrement impossible', err));
   }
 
   function renderYear() {
@@ -554,6 +608,7 @@ export function createMoney(h) {
     $('#expense-form').addEventListener('submit', submitExpense);
     $('#profile-form').addEventListener('submit', submitProfile);
     $('#advance-form').addEventListener('submit', submitAdvance);
+    $('#bmw-form').addEventListener('submit', submitBmw);
     $('#a-delete').addEventListener('click', () => {
       const before = M.advance;
       saveFinance({ advance: null });

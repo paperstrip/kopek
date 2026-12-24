@@ -137,3 +137,9 @@ test('avance : reprise sur les cotisations et sur les frais, lissée sur plusieu
   assert.equal(F.advancePlan(null, { social: 10, fees: 10 }).remaining, 0);
   assert.equal(F.advancePlan({ fees: 500 }, { social: 100, fees: 200 }, 200).stuck, true);
 });
+
+test('compteur : km par mois, seulement quand le mois précédent est connu', () => {
+  const days = { '2026-12-24': 144369, '2026-12-31': 144800, '2027-01-15': 145500, '2027-01-31': 146900, '2027-03-02': 150000 };
+  assert.deepEqual(F.odometerMonths(days), { '2027-01': 2100 });
+  assert.deepEqual(F.odometerMonths(null), {});
+});

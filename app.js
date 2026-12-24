@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-24-04';
+} from './firebase-config.js?v=2026-12-24-05';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,10 +30,10 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-24-04';
-import { createMoney } from './money.js?v=2026-12-24-04';
+} from './billing.js?v=2026-12-24-05';
+import { createMoney } from './money.js?v=2026-12-24-05';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-24-04';
+import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-24-05';
 
 // =============================================================
 // Données
@@ -128,6 +128,7 @@ function store(key, value) {
 // Icônes (tracés Lucide, licence ISC) embarquées : aucune dépendance réseau.
 const ICONS = {
   plus: 'M5 12h14M12 5v14',
+  car: 'M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2M9 17h6M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
   clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM12 6v6l4 2',
   wallet: 'M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4M18 12a2 2 0 0 0 0 4h4v-4Z',
   users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
@@ -297,7 +298,7 @@ function typicalInvoices(current) {
 }
 const MONEY = createMoney({
   $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background,
-  STATE, MONTHS, render, shiftMonth, yearlyRevenue, monthInvoices,
+  STATE, MONTHS, render, shiftMonth, yearlyRevenue, monthInvoices, launchWorkflow,
   fs: { db, collection, doc, query, where, onSnapshot, setDoc, updateDoc, deleteDoc },
 });
 
@@ -979,14 +980,15 @@ function syncBadge(e) {
 // que lancer les tâches de ce dépôt ; il reste sur cet appareil.
 // -------------------------------------------------------------
 const GH_TOKEN_KEY = 'kopek_github_token';
-const GH_WORKFLOW = 'https://api.github.com/repos/paperstrip/kopek/actions/workflows/pilotage-sync.yml';
+const GH_WORKFLOWS = 'https://api.github.com/repos/paperstrip/kopek/actions/workflows/';
+const GH_WORKFLOW = GH_WORKFLOWS + 'pilotage-sync.yml';
 const SYNC = { running: false, again: false, afterToken: null };
 const wait = (t) => new Promise((r) => setTimeout(r, t));
 
-async function github(path, init = {}) {
+async function github(path, init = {}, base = GH_WORKFLOW) {
   let res;
   try {
-    res = await fetch(GH_WORKFLOW + path, {
+    res = await fetch(base + path, {
       ...init, cache: 'no-store',
       headers: { Authorization: `Bearer ${store(GH_TOKEN_KEY)}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
     });
@@ -1042,6 +1044,13 @@ function askToken(then, message = '') {
 }
 const withToken = (fn) => (store(GH_TOKEN_KEY) ? fn() : askToken(fn));
 const syncNow = () => withToken(startSync);
+/** Lance une autre tâche du dépôt (ex. le relevé BMW), en demandant le jeton s'il manque ou est refusé. */
+function launchWorkflow(file, inputs, done) {
+  withToken(async () => {
+    try { await github('/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs }) }, GH_WORKFLOWS + file); done?.(); }
+    catch (ex) { if (ex.token) askToken(() => launchWorkflow(file, inputs, done), ex.message); else showError('Lancement impossible', { message: ex.message }); }
+  });
+}
 
 /** Écrit les choix [[id, champs], …], attend sa confirmation (la tâche lit la base), puis lance l'envoi. */
 async function markAndSync(marks) {

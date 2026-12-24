@@ -17,7 +17,7 @@
   // Le ?v=… ne protège que les JS/CSS : Safari iOS garde longtemps un vieux
   // index.html. On compare la version embarquée à version.json (jamais mise en
   // cache) et on recharge une seule fois si elles diffèrent.
-  window.KOPEK_VERSION = '2026-12-24-04';
+  window.KOPEK_VERSION = '2026-12-24-05';
   (function () {
     try {
       fetch('./version.json?t=' + Date.now(), { cache: 'no-store' })
@@ -37,7 +37,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="./styles.css?v=2026-12-24-04">
+<link rel="stylesheet" href="./styles.css?v=2026-12-24-05">
 </head>
 <body class="min-h-screen text-zinc-900 font-sans antialiased">
 
@@ -294,6 +294,7 @@
       </section>
       <section class="panel p-5">
         <h2 id="m-km-title" class="font-semibold mb-3">Voiture</h2>
+          <div id="m-bmw" class="mb-4"></div>
           <div class="grid grid-cols-2 gap-x-3 gap-y-3 items-end">
             <div><div class="field-label">Km professionnels</div><div id="m-km-pro" class="h-10 flex items-center text-lg font-semibold tabular-nums"></div></div>
             <div><label for="m-km-total" class="field-label">Km roulés au total</label><input id="m-km-total" class="field" type="text" inputmode="decimal" autocomplete="off" placeholder="ex. 1800" /></div>
@@ -332,6 +333,24 @@
           <div id="m-result" class="mt-4"></div>
     </div>
     <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>Annuler</button><button id="m-save" type="submit" class="btn btn-primary">Enregistrer ce versement</button></div>
+  </form>
+</div>
+
+<div id="bmw-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="b-title">
+  <div class="modal-backdrop" data-close></div>
+  <form id="bmw-form" class="modal-panel" novalidate>
+    <div class="modal-head"><h3 id="b-title" class="font-semibold">Connecter ma BMW</h3><button type="button" class="btn-icon" data-close aria-label="Fermer"><span data-icon="x"></span></button></div>
+    <div class="modal-body space-y-4 text-sm">
+      <p class="text-zinc-500">Kopek relève le compteur toutes les heures et en déduit vos trajets. Votre mot de passe BMW n'est jamais demandé ici.</p>
+      <ol class="list-decimal pl-5 space-y-1.5">
+        <li>Sur <a class="underline" href="https://www.bmw.be/fr-be/mybmw/vehicle-overview" target="_blank" rel="noopener">My BMW</a>, ouvrez votre voiture puis « BMW CarData ».</li>
+        <li>Créez un client CarData et activez « CarData API ».</li>
+        <li>Copiez l'« ID client » et collez-le ci-dessous.</li>
+      </ol>
+      <div><label for="b-client" class="field-label">ID client BMW</label><input id="b-client" class="field" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" /></div>
+      <p class="text-xs text-zinc-500">Ensuite, Kopek affiche un code à valider chez BMW (environ une minute d'attente).</p>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>Annuler</button><button type="submit" class="btn btn-primary">Connecter</button></div>
   </form>
 </div>
 
@@ -626,7 +645,7 @@
 
 <div id="toast" class="hidden items-center gap-4 fixed left-1/2 -translate-x-1/2 bottom-[calc(9.5rem+env(safe-area-inset-bottom))] sm:bottom-6 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 text-white text-sm shadow-lg"></div>
 
-<script type="module" src="./firebase-config.js?v=2026-12-24-04"></script>
-<script type="module" src="./app.js?v=2026-12-24-04"></script>
+<script type="module" src="./firebase-config.js?v=2026-12-24-05"></script>
+<script type="module" src="./app.js?v=2026-12-24-05"></script>
 </body>
 </html>
