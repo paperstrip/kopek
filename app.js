@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-24-02';
+} from './firebase-config.js?v=2026-12-24-03';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,10 +30,10 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-24-02';
-import { createMoney } from './money.js?v=2026-12-24-02';
+} from './billing.js?v=2026-12-24-03';
+import { createMoney } from './money.js?v=2026-12-24-03';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-24-02';
+import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-24-03';
 
 // =============================================================
 // Données

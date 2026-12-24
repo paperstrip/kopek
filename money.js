@@ -7,7 +7,7 @@
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, advancePlan, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-24-02';
+import { scaleFor, withDefaults, carUsage, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, advancePlan, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-24-03';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
@@ -86,18 +86,22 @@ export function createMoney(h) {
  * Barre de répartition, puis une ligne par compte. `copy` : bouton pour copier le
  * montant du virement. `rules` : { clé: html } déplie le calcul de chaque compte.
  */
-  function accountRows(split, { copy = false, rules = null } = {}) {
+  function accountRows(base, { copy = false, rules = null, adv = null } = {}) {
+    const split = adv ? { ...base, social: base.social - adv.social, fees: base.fees - adv.fees, priv: base.priv + adv.social + adv.fees } : base;
+    const back = (n) => (n > 0.005 ? ` · ${EUR(n)} d'avance repris` : '');
     const share = (n) => (split.total > 0 ? Math.max(0, n) / split.total * 100 : 0);
     // Pourcentages sur le montant hors TVA, comme le taux de TVA lui-même.
     const ofExcl = (n) => `${FR(split.excl > 0 ? n / split.excl * 100 : 0, 1)} % du hors TVA`;
-    const rule = { vat: 'TVA facturée − TVA récupérée', social: ofExcl(split.social), tax: ofExcl(split.tax), fees: 'Vos frais pro du mois', priv: 'Tout ce qui reste' };
+    const rule = { vat: 'TVA facturée − TVA récupérée', social: ofExcl(base.social) + (adv ? back(adv.social) : ''), tax: ofExcl(split.tax), fees: 'Vos frais pro du mois' + (adv ? back(adv.fees) : ''), priv: 'Tout ce qui reste' + (adv && adv.social + adv.fees > 0.005 ? `, dont ${EUR(adv.social + adv.fees)} d'avance` : '') };
+    const extra = (k) => (!adv ? '' : k === 'priv' ? adv.social + adv.fees : adv[k] || 0);
+    const more = (k) => (extra(k) > 0.005 ? `<div class="flex justify-between gap-3 py-1 font-semibold"><span>${k === 'priv' ? 'Avance récupérée, en plus' : 'Avance reprise vers le compte privé'}</span><span class="tabular-nums whitespace-nowrap">${k === 'priv' ? '+' : '−'} ${EUR(extra(k))}</span></div><div class="flex justify-between gap-3 py-1 font-semibold"><span>${k === 'priv' ? 'À verser sur le compte privé' : 'À mettre de côté ce mois'}</span><span class="tabular-nums whitespace-nowrap">${EUR(split[k])}</span></div>` : '');
     const bar = ACCOUNTS.filter((c) => split[c.key] > 0).map((c) => `<span style="flex:${share(split[c.key])} 1 0;background:${c.color}" title="${c.name} : ${EUR(split[c.key])}"></span>`).join('');
     const rows = ACCOUNTS.map((c) => {
       const n = split[c.key], out = copy && c.key !== 'fees' && n > 0;
       const head = `<span class="acc-mark" style="background:${c.color}"></span>
         <span class="flex-1 min-w-0"><span class="block font-medium text-sm">${c.name}</span><span class="block text-xs text-zinc-500" data-rule>${rule[c.key]}</span></span>
         <span class="acc-amount">${EUR(n)}</span>`;
-      if (rules) return `<details class="acc-row" data-account="${c.key}"><summary>${head}<span class="acc-chev">${icon('chevron-right')}</span></summary><div class="acc-steps" data-rules="${c.key}">${rules[c.key]}</div></details>`;
+      if (rules) return `<details class="acc-row" data-account="${c.key}"><summary>${head}<span class="acc-chev">${icon('chevron-right')}</span></summary><div class="acc-steps" data-rules="${c.key}">${rules[c.key]}${more(c.key)}</div></details>`;
       return `<div class="acc-row" data-account="${c.key}"><div class="acc-line">${head}${out ? `<button type="button" class="btn btn-secondary h-8 px-2.5 text-xs" data-copy="${n.toFixed(2).replace('.', ',')}" aria-label="Copier le montant pour ${c.name}">${icon('copy')}Copier</button>` : copy ? `<span class="w-[5.25rem] text-xs text-zinc-500 text-center">${c.key === 'fees' && n > 0 ? 'à laisser' : ''}</span>` : ''}</div></div>`;
     }).join('');
     return `<div class="acc-bar" role="img" aria-label="Répartition entre vos comptes, détaillée ci-dessous">${bar}</div><div class="acc-list">${rows}</div>`;
@@ -162,18 +166,23 @@ export function createMoney(h) {
     };
   }
 
+  /** Ce que l'avance change ce mois : proposition, débits datés gardés, reprise déjà notée. */
+  function advanceState(car, t) {
+    const dated = M.expenses.filter((x) => (x.car || Number(x.pro) > 0) && x.period === 'month' && x.dueDay).map((x) => ({ ...x, paid: expenseMonthly(x, M.profile, car.pct).paid }));
+    const sum = (l) => l.reduce((s, x) => s + x.paid, 0);
+    const p = advancePlan(M.advance, t, sum(dated), sum(dated));
+    const mine = (M.advance?.takes || []).filter((x) => x.month === monthKey());
+    const took = { social: mine.reduce((s, x) => s + (x.social || 0), 0), fees: mine.reduce((s, x) => s + (x.fees || 0), 0) };
+    const taken = took.social + took.fees;
+    return { p, soon: dated, sum, taken, adv: !M.advance ? null : taken > 0.005 ? took : p.amount > 0.005 ? p.take : null };
+  }
   /** Avance personnelle : ce que les comptes peuvent rendre ce mois, et la suite. */
   function advanceBox(car, t, live) {
     const a = M.advance;
     if (!a) return `<section class="panel p-5"><h2 class="font-semibold">Avance à récupérer</h2>
       <p class="text-sm text-zinc-500 mt-1">Vous avez payé des cotisations ou des frais pro avec votre compte privé ? Kopek calcule combien reprendre chaque mois.</p>
       <button type="button" class="btn btn-secondary mt-3" id="m-advance">Encoder une avance</button></section>`;
-    const now = new Date(), cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`, mk = monthKey();
-    const dated = M.expenses.filter((x) => (x.car || Number(x.pro) > 0) && x.period === 'month' && x.dueDay).map((x) => ({ ...x, paid: expenseMonthly(x, M.profile, car.pct).paid }));
-    const sum = (l) => l.reduce((s, x) => s + x.paid, 0);
-    const soon = mk < cur ? [] : mk > cur ? dated : dated.filter((x) => Number(x.dueDay) >= now.getDate());
-    const p = advancePlan(a, t, sum(soon), sum(dated));
-    const taken = (a.takes || []).filter((x) => x.month === mk).reduce((s, x) => s + (x.social || 0) + (x.fees || 0), 0);
+    const { p, soon, sum, taken } = advanceState(car, t);
     const row = (label, value, note) => `<div class="flex justify-between gap-3 text-sm py-1.5"><span class="min-w-0">${label}${note ? `<span class="block text-xs text-zinc-500">${note}</span>` : ''}</span><span class="tabular-nums whitespace-nowrap font-medium">${value}</span></div>`;
     const pct = p.total > 0 ? Math.min(100, (1 - p.remaining / p.total) * 100) : 0;
     const head = `<section id="m-advance-box" class="panel p-5"><div class="flex items-baseline justify-between gap-3"><h2 class="font-semibold">Avance à récupérer</h2><span class="text-lg font-semibold tabular-nums whitespace-nowrap">${EUR(p.remaining)}</span></div>
@@ -189,9 +198,9 @@ export function createMoney(h) {
       : `Lissé sur ${n} mois : ${p.schedule.map((v) => EUR(v, 0)).join(' · ')}. Soldé en ${MONTHS[last.getMonth()].toLowerCase()} ${last.getFullYear()}, si vos mois se ressemblent.`;
     return `${head}<div class="text-sm font-medium">À reprendre ce mois</div>
       ${p.take.social > 0.005 ? row('Du compte cotisations', EUR(p.take.social), 'Cotisations déjà payées par votre compte privé') : ''}
-      ${p.take.fees > 0.005 ? row('Du compte pro', EUR(p.take.fees), soon.length ? `Après ${EUR(sum(soon))} gardés pour ${soon.map((x) => `${esc(x.name)} (le ${x.dueDay})`).join(', ')}` : 'Frais déjà payés par votre compte privé') : ''}
+      ${p.take.fees > 0.005 ? row('Du compte pro', EUR(p.take.fees), soon.length ? `Après ${EUR(sum(soon))} gardés pour ${soon.map((x) => `${esc(x.name)} (débité le ${x.dueDay})`).join(', ')}` : 'Frais déjà payés par votre compte privé') : ''}
       ${p.amount > 0.005 ? `<div class="flex justify-between gap-3 py-2 mt-1 border-t border-zinc-100 font-semibold"><span>Vers votre compte privé, en tout</span><span id="m-advance-total" class="tabular-nums whitespace-nowrap">${EUR(live + p.amount)}</span></div>
-        <p class="text-xs text-zinc-500">${EUR(live)} pour vivre + ${EUR(p.amount)} d'avance.</p>` : '<p class="text-sm text-zinc-500 py-1">Rien à reprendre ce mois : les comptes doivent garder leur argent.</p>'}
+        <p class="text-xs text-zinc-500">${EUR(live)} pour vivre + ${EUR(p.amount)} d'avance. La répartition « Où va l'argent » en tient déjà compte.</p>` : '<p class="text-sm text-zinc-500 py-1">Rien à reprendre ce mois : les comptes doivent garder leur argent.</p>'}
       <p class="text-xs text-zinc-500 mt-2">${plan}</p>
       ${p.amount > 0.005 ? `<div class="flex items-end gap-2 mt-3"><div class="flex-1 min-w-0"><label for="m-advance-amount" class="field-label">Montant repris (€)</label><input id="m-advance-amount" class="field" type="text" inputmode="decimal" autocomplete="off" value="${amountInput(Math.round(p.amount * 100) / 100)}" data-social="${p.left.social}" data-fees="${p.left.fees}" /></div><button type="button" class="btn btn-primary" id="m-advance-take">C'est repris</button></div>` : ''}
       ${foot}`;
@@ -244,6 +253,7 @@ export function createMoney(h) {
     $('#m-period').textContent = `${MONTHS[STATE.month]} ${STATE.year}`;
     $$('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === M.mode)));
     const ctx = context(monthKey()), y = ctx.at(), plan = planMonth(h.monthInvoices(forecast), y, ctx.costs), t = plan.totals;
+    const adv = plan.rows.length ? advanceState(ctx.car, t).adv : null, back = adv ? adv.social + adv.fees : 0;
     const other = '<button type="button" class="btn btn-ghost -ml-3 mt-2" id="m-other">' + icon('plus') + 'Autre versement</button>';
     const receipts = '<h3 class="text-sm font-medium mt-4">Versements reçus</h3><div id="m-receipts"></div>';
     if (!plan.rows.length) {
@@ -265,10 +275,10 @@ export function createMoney(h) {
           <div class="grid grid-cols-2 gap-3">
             <div class="min-w-0 py-3"><div class="text-sm text-zinc-500">${label}</div><div class="hero-num">${EUR(t.total)}</div><div class="text-xs text-zinc-500">${EUR(t.excl)} hors TVA</div></div>
             <div class="min-w-0 rounded-xl px-4 py-3 ${plan.live >= 0 ? 'bg-emerald-50 text-emerald-900' : 'bg-amber-50 text-amber-900'}"><div class="text-sm font-medium">Pour vivre</div><div id="m-plan-live" class="hero-num">${EUR(plan.live)}</div>
-              <div class="text-xs">${ctx.costs.priv ? `après ${EUR(ctx.costs.priv)} de frais privés` : 'une fois tout mis de côté'}</div></div>
+              <div class="text-xs">${ctx.costs.priv ? `après ${EUR(ctx.costs.priv)} de frais privés` : 'une fois tout mis de côté'}</div>${back > 0.005 ? `<div class="text-xs font-medium mt-1">+ ${EUR(back)} d'avance récupérée</div>` : ''}</div>
           </div>
           <h2 class="font-semibold mt-6 mb-3">Où va l'argent</h2>
-          <div id="m-rules">${accountRows(t, { rules: rulesFor(ctx, y, t) })}</div>
+          <div id="m-rules">${accountRows(t, { rules: rulesFor(ctx, y, t), adv })}</div>
           <p class="text-xs text-zinc-500 mt-3">Touchez un compte pour voir son calcul. Estimation à valider avec votre comptable · barèmes ${ctx.scale.year} : <a class="underline" href="https://fin.belgium.be/en/private-individuals/tax-return/income/tax-rates" target="_blank" rel="noopener">SPF Finances</a>, <a class="underline" href="https://www.inasti.be/fr/faq/combien-de-cotisations-sociales-dois-je-payer" target="_blank" rel="noopener">INASTI</a>.</p>
         </section>
         <div class="lg:col-span-2 space-y-6">
