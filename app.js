@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-24-05';
+} from './firebase-config.js?v=2026-12-26-01';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,10 +30,10 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-24-05';
-import { createMoney } from './money.js?v=2026-12-24-05';
+} from './billing.js?v=2026-12-26-01';
+import { createMoney } from './money.js?v=2026-12-26-01';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-24-05';
+import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-26-01';
 
 // =============================================================
 // Données
@@ -241,18 +241,39 @@ $('#login-form').addEventListener('submit', async (e) => {
 });
 $('#btn-logout').addEventListener('click', () => signOut(auth).catch(() => {}));
 
-/** Chiffre d'affaires annuel estimé : moyenne des mois actifs (12 derniers et projection du mois en cours) × 12. */
+/** Chiffre d'affaires HTVA d'un mois (index = année × 12 + mois). Le mois en cours compte pour sa projection. */
+function monthRevenue(index, now = new Date()) {
+  const y = Math.floor(index / 12), m = index % 12, a = new Date(y, m, 1), b = new Date(y, m + 1, 1);
+  const entries = STATE.entries.filter((e) => ms(e.date) >= a && ms(e.date) < b);
+  return index === now.getFullYear() * 12 + now.getMonth() ? forecast(STATE.clients, entries, y, m, now).total : monthSummary(STATE.clients, entries).total;
+}
+/** Rythme mensuel vu depuis un mois : moyenne des mois actifs, ce mois et les 12 précédents. */
+function rhythmAt(index) {
+  const months = Array.from({ length: 13 }, (_, i) => monthRevenue(index - i)).filter((t) => t > 0);
+  return months.length ? months.reduce((s, t) => s + t, 0) / months.length : 0;
+}
+/** Chiffre d'affaires annuel estimé : votre rythme mensuel × 12. */
 function yearlyRevenue() {
   const now = new Date();
-  const total = (back) => {
-    const a = new Date(now.getFullYear(), now.getMonth() - back, 1), b = new Date(now.getFullYear(), now.getMonth() - back + 1, 1);
-    return monthSummary(STATE.clients, STATE.entries.filter((e) => ms(e.date) >= a && ms(e.date) < b)).total;
+  return Math.round(rhythmAt(now.getFullYear() * 12 + now.getMonth()) * 12);
+}
+/**
+ * Estimation de l'année civile du mois affiché, pour le rattrapage.
+ * - L'année de démarrage : le rythme × 12 (l'activité ne couvre pas l'année).
+ * - Ensuite : les mois déjà encodés + le rythme pour les mois restants. En
+ *   décembre, l'estimation est donc exactement l'année encodée.
+ * `prev` donne la même estimation vue du mois précédent : ce qui a été mis de
+ * côté jusque-là. Absent en janvier, l'année de démarrage et pour un mois futur.
+ */
+function yearPlan(year, month) {
+  const now = new Date(), current = now.getFullYear() * 12 + now.getMonth(), index = year * 12 + month;
+  const first = STATE.entries.reduce((min, e) => Math.min(min, ms(e.date)), Infinity);
+  const at = (i) => {
+    const cum = Array.from({ length: (i % 12) + 1 }, (_, k) => monthRevenue(i - k)).reduce((s, t) => s + t, 0);
+    return { cum, revenue: Math.round(cum + rhythmAt(i) * (11 - (i % 12))) };
   };
-  // Le mois en cours compte pour sa projection : l'estimation suit votre rythme.
-  const y = now.getFullYear(), m = now.getMonth();
-  const current = forecast(STATE.clients, STATE.entries.filter((e) => ms(e.date) >= new Date(y, m, 1) && ms(e.date) < new Date(y, m + 1, 1)), y, m, now).total;
-  const months = [current, ...Array.from({ length: 12 }, (_, i) => total(i + 1))].filter((t) => t > 0);
-  return months.length ? Math.round(months.reduce((s, t) => s + t, 0) / months.length * 12) : 0;
+  if (index > current || !(first < new Date(year, 0, 1).getTime())) return { revenue: Math.round(rhythmAt(Math.min(index, current)) * 12), cum: 0, prev: null };
+  return { ...at(index), prev: month > 0 ? at(index - 1) : null };
 }
 /** Factures du mois affiché : une par client, une par compte de facturation pour Nessy. */
 function monthInvoices(projected) {
@@ -298,7 +319,7 @@ function typicalInvoices(current) {
 }
 const MONEY = createMoney({
   $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background,
-  STATE, MONTHS, render, shiftMonth, yearlyRevenue, monthInvoices, launchWorkflow,
+  STATE, MONTHS, render, shiftMonth, yearlyRevenue, yearPlan, monthInvoices, launchWorkflow,
   fs: { db, collection, doc, query, where, onSnapshot, setDoc, updateDoc, deleteDoc },
 });
 

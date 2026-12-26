@@ -220,22 +220,32 @@ export function splitReceipt(amount, vatRate, year, { prior = {}, month = {} } =
 /**
  * Projection du mois, facture par facture. invoices : [{ excl, vatRate, … }].
  * Frais pro au prorata du montant HTVA, TVA récupérable au prorata de la TVA facturée.
+ * `prior` { excl, social, tax } : chiffre d'affaires des mois précédents de l'année
+ * et ce qui a déjà été mis de côté. La part du mois est calculée sur le cumul :
+ * elle rattrape l'écart quand l'estimation de l'année a changé (`catchUp`).
  */
-export function planMonth(invoices, year, costs) {
+export function planMonth(invoices, year, costs, prior = null) {
   const sum = invoices.reduce((s, x) => s + x.excl, 0);
   const due = (x) => x.excl * (Number(x.vatRate) || 0) / 100;
   const sumVat = invoices.reduce((s, x) => s + due(x), 0);
+  const rate = (k) => (year.revenue > 0 ? year[k] / year.revenue : 0);
+  const plain = { social: Math.min(sum, rate('social') * sum) };
+  plain.tax = Math.min(sum - plain.social, rate('tax') * sum);
+  const month = { ...plain };
+  if (prior) {
+    month.social = clamp(rate('social') * (prior.excl + sum) - prior.social, 0, sum);
+    month.tax = clamp(rate('tax') * (prior.excl + sum) - prior.tax, 0, sum - month.social);
+  }
   const rows = invoices.map((x) => {
     const w = sum > 0 ? x.excl / sum : 0;
     const vatDue = due(x);
-    const share = year.revenue > 0 ? x.excl / year.revenue : 0;
-    const social = Math.min(x.excl, share * year.social), tax = Math.min(x.excl - social, share * year.tax);
+    const social = month.social * w, tax = month.tax * w;
     const vat = vatDue - costs.vatBack * (sumVat > 0 ? vatDue / sumVat : w), fees = costs.pro * w;
     return { ...x, total: x.excl + vatDue, vat, social, tax, fees, priv: x.excl + vatDue - vat - social - tax - fees };
   });
   const totals = { excl: 0, total: 0, vat: 0, social: 0, tax: 0, fees: 0, priv: 0 };
   for (const r of rows) for (const k of Object.keys(totals)) totals[k] += r[k];
-  return { rows, totals, live: totals.priv - costs.priv };
+  return { rows, totals, live: totals.priv - costs.priv, catchUp: { social: month.social - plain.social, tax: month.tax - plain.tax } };
 }
 
 /**

@@ -7,7 +7,7 @@
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, odometerMonths, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, advancePlan, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-24-05';
+import { scaleFor, withDefaults, carUsage, odometerMonths, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, advancePlan, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-26-01';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;
@@ -57,10 +57,19 @@ export function createMoney(h) {
     const scale = scaleFor(year);
     const car = carUsage({ ...M.profile, carMonths: carMonths() }, M.trips, year);
     const costs = monthlyExpenses(M.expenses, { ...M.profile, carDeduct: carDeductRate(M.profile, year) }, car.pct, month);
-    const auto = h.yearlyRevenue();
-    const planned = M.profile.revenue || auto;
+    const yp = h.yearPlan(year, Number(month.slice(5, 7)) - 1), auto = yp.revenue;
+    // Une prévision saisie reste un minimum : dépassée par l'année encodée, c'est elle qui compte.
+    const rev = (p) => (M.profile.revenue ? Math.max(M.profile.revenue, p.cum) : p.revenue);
+    const planned = rev(yp);
     const received = M.receipts.filter((r) => r.day.startsWith(String(year))).reduce((s, r) => s + r.split.excl, 0);
-    return { scale, car, costs, auto, planned, received, at: (extra = 0) => yearEstimate({ revenue: Math.max(planned, received + extra), deductible: costs.deductibleYear, profile: M.profile, scale }) };
+    // Ce qui a été mis de côté jusqu'au mois précédent, avec l'estimation de ce moment-là.
+    let prior = null;
+    if (yp.prev && yp.prev.cum > 0) {
+      const was = yearEstimate({ revenue: Math.max(rev(yp.prev), received), deductible: costs.deductibleYear, profile: M.profile, scale });
+      const part = (k) => (was.revenue > 0 ? Math.min(yp.prev.cum, was[k] / was.revenue * yp.prev.cum) : 0);
+      prior = { excl: yp.prev.cum, social: part('social'), tax: part('tax'), revenue: was.revenue };
+    }
+    return { scale, car, costs, auto, planned, received, prior, at: (extra = 0) => yearEstimate({ revenue: Math.max(planned, received + extra), deductible: costs.deductibleYear, profile: M.profile, scale }) };
   }
   function simulate() {
     const amount = parseAmount($('#m-amount').value);
@@ -93,13 +102,14 @@ export function createMoney(h) {
  * Barre de répartition, puis une ligne par compte. `copy` : bouton pour copier le
  * montant du virement. `rules` : { clé: html } déplie le calcul de chaque compte.
  */
-  function accountRows(base, { copy = false, rules = null, adv = null } = {}) {
+  function accountRows(base, { copy = false, rules = null, adv = null, catchUp = null } = {}) {
     const split = adv ? { ...base, social: base.social - adv.social, fees: base.fees - adv.fees, priv: base.priv + adv.social + adv.fees } : base;
     const back = (n) => (n > 0.005 ? ` · ${EUR(n)} d'avance repris` : '');
     const share = (n) => (split.total > 0 ? Math.max(0, n) / split.total * 100 : 0);
     // Pourcentages sur le montant hors TVA, comme le taux de TVA lui-même.
     const ofExcl = (n) => `${FR(split.excl > 0 ? n / split.excl * 100 : 0, 1)} % du hors TVA`;
-    const rule = { vat: 'TVA facturée − TVA récupérée', social: ofExcl(base.social) + (adv ? back(adv.social) : ''), tax: ofExcl(split.tax), fees: 'Pour vos prochains débits' + (adv ? back(adv.fees) : ''), priv: 'Tout ce qui reste' + (adv && adv.social + adv.fees > 0.005 ? `, dont ${EUR(adv.social + adv.fees)} d'avance` : '') };
+    const caught = (k) => (catchUp && Math.abs(catchUp[k]) >= 0.5 ? ` · dont ${catchUp[k] > 0 ? '+' : '−'} ${EUR(Math.abs(catchUp[k]))} de rattrapage` : '');
+    const rule = { vat: 'TVA facturée − TVA récupérée', social: ofExcl(base.social) + caught('social') + (adv ? back(adv.social) : ''), tax: ofExcl(split.tax) + caught('tax'), fees: 'Pour vos prochains débits' + (adv ? back(adv.fees) : ''), priv: 'Tout ce qui reste' + (adv && adv.social + adv.fees > 0.005 ? `, dont ${EUR(adv.social + adv.fees)} d'avance` : '') };
     const extra = (k) => (!adv ? '' : k === 'priv' ? adv.social + adv.fees : adv[k] || 0);
     const more = (k) => (extra(k) > 0.005 ? `<div class="flex justify-between gap-3 py-1 font-semibold"><span>${k === 'priv' ? 'Avance récupérée, en plus' : 'Avance reprise vers le compte privé'}</span><span class="tabular-nums whitespace-nowrap">${k === 'priv' ? '+' : '−'} ${EUR(extra(k))}</span></div><div class="flex justify-between gap-3 py-1 font-semibold"><span>${k === 'priv' ? 'À verser sur le compte privé' : 'À mettre de côté ce mois'}</span><span class="tabular-nums whitespace-nowrap">${EUR(split[k])}</span></div>` : '');
     const bar = ACCOUNTS.filter((c) => split[c.key] > 0).map((c) => `<span style="flex:${share(split[c.key])} 1 0;background:${c.color}" title="${c.name} : ${EUR(split[c.key])}"></span>`).join('');
@@ -149,7 +159,7 @@ export function createMoney(h) {
 
   /** Projection : une facture par client et par mois (par compte pour Nessy). */
   /** Le calcul de chaque compte, étape par étape, avec les chiffres de l'utilisateur. */
-  function rulesFor(ctx, y, t) {
+  function rulesFor(ctx, y, t, catchUp = null) {
     const p = M.profile, s = ctx.scale.social, pct = (n) => `${FR(n * 100, 2)} %`, of = (n) => (y.revenue > 0 ? n / y.revenue : 0);
     const step = (label, value, strong) => `<div class="flex justify-between gap-3 py-1 ${strong ? 'font-semibold border-t border-zinc-200 mt-1 pt-2' : ''}"><span class="min-w-0">${label}</span><span class="tabular-nums whitespace-nowrap">${value}</span></div>`;
     const vatDue = t.total - t.excl, back = vatDue - t.vat, year = (n) => EUR(n, 0);
@@ -157,17 +167,23 @@ export function createMoney(h) {
     const exempt = p.status === 'complementaire' && y.net < s.sideThreshold;
     const low = Math.min(base, s.cap1), high = Math.max(0, Math.min(base, s.cap2) - s.cap1), dues = low * s.rate1 + high * s.rate2;
     const other = Math.max(0, Number(p.otherIncome) || 0), tx = taxSteps(y.net + other, p, ctx.scale);
-    const month = (n, v) => step(`Ce mois : ${EUR(t.excl)} hors TVA × ${pct(of(n))}`, EUR(v), true);
+    const month = (n, v, k) => {
+      const c = catchUp ? catchUp[k] : 0;
+      if (Math.abs(c) < 0.5) return step(`Ce mois : ${EUR(t.excl)} hors TVA × ${pct(of(n))}`, EUR(v), true);
+      return step(`Ce mois : ${EUR(t.excl)} hors TVA × ${pct(of(n))}`, EUR(v - c), true)
+        + step(`Rattrapage : l'estimation de l'année est passée de ${year(ctx.prior.revenue)} à ${year(y.revenue)}, sur ${EUR(ctx.prior.excl, 0)} déjà facturés`, `${c > 0 ? '+' : '−'} ${EUR(Math.abs(c))}`)
+        + step('À mettre de côté ce mois', EUR(v), true);
+    };
     return {
       vat: step(`TVA facturée à vos clients, sur ${EUR(t.excl)} hors TVA`, EUR(vatDue)) + step('TVA récupérée sur vos frais pro', `− ${EUR(back)}`) + step('À mettre de côté', EUR(t.vat), true),
       social: `<p class="text-xs text-zinc-500 mb-1">Elles se calculent sur votre revenu de l'année, pas sur une facture.</p>`
         + step(`Chiffre d'affaires annuel hors TVA, ${p.revenue ? 'votre prévision' : 'estimé par Kopek'}`, year(y.revenue)) + step('Frais déductibles', `− ${year(ctx.costs.deductibleYear)}`) + step('Cotisations elles-mêmes, déductibles', `− ${year(y.social)}`) + step('Revenu net de l\'année', year(y.net), true)
         + (exempt ? step(`Sous ${EUR(s.sideThreshold)} en complémentaire : rien à payer`, year(0))
           : (base > y.net ? step('Revenu minimum légal pris comme base', year(base)) : '') + step(`${year(low)} × ${pct(s.rate1)}`, year(low * s.rate1)) + (high ? step(`${year(high)} × ${pct(s.rate2)}`, year(high * s.rate2)) : '') + step(`Frais de la caisse sociale, ${pct((Number(p.socialFee) || 0) / 100)}`, `+ ${year(y.social - dues)}`))
-        + step(`Cotisations de l'année, soit ${pct(of(y.social))} du chiffre d'affaires`, year(y.social), true) + month(y.social, t.social),
+        + step(`Cotisations de l'année, soit ${pct(of(y.social))} du chiffre d'affaires`, year(y.social), true) + month(y.social, t.social, 'social'),
       tax: `<p class="text-xs text-zinc-500 mb-1">Par tranches, sur votre revenu net de l'année : ${year(y.net)}${other ? `, plus ${year(other)} d'autres revenus` : ''}.</p>`
         + tx.steps.map((x) => step(`De ${year(x.from)} à ${year(x.to)} : ${FR(x.rate * 100, 0)} %`, year(x.tax))).join('') + step('Réduction pour la part non imposée', `− ${year(tx.exemption)}`) + step(`Taxe communale, ${pct((Number(p.communal) || 0) / 100)}`, `+ ${year(tx.communal)}`)
-        + (other ? step('Impôt déjà dû sur vos autres revenus', `− ${year(tx.total - y.tax)}`) : '') + step(`Impôt de l'année, soit ${pct(of(y.tax))} du chiffre d'affaires`, year(y.tax), true) + month(y.tax, t.tax),
+        + (other ? step('Impôt déjà dû sur vos autres revenus', `− ${year(tx.total - y.tax)}`) : '') + step(`Impôt de l'année, soit ${pct(of(y.tax))} du chiffre d'affaires`, year(y.tax), true) + month(y.tax, t.tax, 'tax'),
       fees: M.expenses.filter((x) => (x.car || Number(x.pro) > 0) && (x.period !== 'once' || x.day.startsWith(monthKey()))).map((x) => step(esc(x.name), EUR(expenseMonthly(x, p, ctx.car.pct).paid))).join('') + step('À laisser sur le compte', EUR(t.fees), true),
       priv: step('Reçu, TVA comprise', EUR(t.total)) + step('TVA, cotisations, impôts et frais pro', `− ${EUR(t.total - t.priv)}`) + step('Pour vous', EUR(t.priv), true),
     };
@@ -260,7 +276,7 @@ export function createMoney(h) {
     const forecast = M.mode === 'forecast';
     $('#m-period').textContent = `${MONTHS[STATE.month]} ${STATE.year}`;
     $$('[data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === M.mode)));
-    const ctx = context(monthKey()), y = ctx.at(), plan = planMonth(h.monthInvoices(forecast), y, ctx.costs), t = plan.totals;
+    const ctx = context(monthKey()), y = ctx.at(), plan = planMonth(h.monthInvoices(forecast), y, ctx.costs, ctx.prior), t = plan.totals;
     const adv = plan.rows.length ? advanceState(ctx.car, t).adv : null, back = adv ? adv.social + adv.fees : 0;
     const other = '<button type="button" class="btn btn-ghost -ml-3 mt-2" id="m-other">' + icon('plus') + 'Autre versement</button>';
     const receipts = '<h3 class="text-sm font-medium mt-4">Versements reçus</h3><div id="m-receipts"></div>';
@@ -286,7 +302,7 @@ export function createMoney(h) {
               <div class="text-xs">${ctx.costs.priv ? `après ${EUR(ctx.costs.priv)} de frais privés` : 'une fois tout mis de côté'}</div>${back > 0.005 ? `<div class="text-xs font-medium mt-1">+ ${EUR(back)} d'avance récupérée</div>` : ''}</div>
           </div>
           <h2 class="font-semibold mt-6 mb-3">Où va l'argent</h2>
-          <div id="m-rules">${accountRows(t, { rules: rulesFor(ctx, y, t), adv })}</div>
+          <div id="m-rules">${accountRows(t, { rules: rulesFor(ctx, y, t, plan.catchUp), adv, catchUp: plan.catchUp })}</div>
           <p class="text-xs text-zinc-500 mt-3">Touchez un compte pour voir son calcul. Estimation à valider avec votre comptable · barèmes ${ctx.scale.year} : <a class="underline" href="https://fin.belgium.be/en/private-individuals/tax-return/income/tax-rates" target="_blank" rel="noopener">SPF Finances</a>, <a class="underline" href="https://www.inasti.be/fr/faq/combien-de-cotisations-sociales-dois-je-payer" target="_blank" rel="noopener">INASTI</a>.</p>
         </section>
         <div class="lg:col-span-2 space-y-6">

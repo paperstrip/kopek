@@ -143,3 +143,25 @@ test('compteur : km par mois, seulement quand le mois précédent est connu', ()
   assert.deepEqual(F.odometerMonths(days), { '2027-01': 2100 });
   assert.deepEqual(F.odometerMonths(null), {});
 });
+
+test('rattrapage : la part du mois corrige les mois précédents, sans rien changer sans cumul', () => {
+  const profile = F.withDefaults(), scale = F.scaleFor(2027), costs = { vatBack: 0, pro: 0, priv: 0 };
+  const est = (revenue) => F.yearEstimate({ revenue, deductible: 4000, profile, scale });
+  const inv = [{ excl: 4000, vatRate: 21 }, { excl: 4000, vatRate: 21 }];
+  const low = est(60000), high = est(90000);
+  const same = F.planMonth(inv, low, costs);
+  assert.ok(Math.abs(same.catchUp.social) < 1e-9 && Math.abs(same.catchUp.tax) < 1e-9);
+  // Estimation inchangée : le cumul ne change rien.
+  const prior = { excl: 20000, social: low.social / 3, tax: low.tax / 3 };
+  assert.ok(Math.abs(F.planMonth(inv, low, costs, prior).totals.tax - same.totals.tax) < 0.01);
+  // Estimation relevée : après ce mois, le cumul mis de côté vaut la juste part de l'année.
+  const up = F.planMonth(inv, high, costs, prior);
+  assert.ok(up.catchUp.tax > 0 && up.catchUp.social > 0);
+  assert.ok(Math.abs(prior.tax + up.totals.tax - high.tax * 28000 / 90000) < 0.01);
+  assert.ok(Math.abs(prior.social + up.totals.social - high.social * 28000 / 90000) < 0.01);
+  assert.ok(Math.abs(up.rows[0].tax - up.rows[1].tax) < 1e-9);
+  // Estimation abaissée : on met moins, jamais un montant négatif.
+  const down = F.planMonth([{ excl: 500, vatRate: 21 }], est(30000), costs, prior);
+  assert.equal(down.totals.tax, 0);
+  assert.ok(down.totals.priv <= 605);
+});
