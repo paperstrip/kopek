@@ -7,7 +7,7 @@
 // kopek_receipts       { userId, day, amount, vatRate, label, split, source, done }
 // kopek_trips          { userId, day, km, purpose }
 // =============================================================
-import { scaleFor, withDefaults, carUsage, odometerMonths, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, advancePlan, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-26-01';
+import { scaleFor, withDefaults, carUsage, odometerMonths, monthlyExpenses, expenseMonthly, yearEstimate, splitReceipt, planMonth, advancePlan, EXPENSE_TYPES, expenseType, taxSteps, carDeductRate, routineKm } from './finance.js?v=2026-12-29-01';
 
 export function createMoney(h) {
   const { $, $$, esc, EUR, FR, parseAmount, amountInput, inputDate, icon, toast, copyText, openModal, closeModals, showError, background, fs, STATE, MONTHS } = h;

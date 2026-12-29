@@ -14,7 +14,7 @@ import {
   serverTimestamp,
   setDoc,
   onSnapshot,
-} from './firebase-config.js?v=2026-12-26-01';
+} from './firebase-config.js?v=2026-12-29-01';
 import {
   NESSY,
   CONTRACT_NESSY,
@@ -30,10 +30,10 @@ import {
   nessyAccountLines,
   normalizeIban,
   normalizeBce,
-} from './billing.js?v=2026-12-26-01';
-import { createMoney } from './money.js?v=2026-12-26-01';
+} from './billing.js?v=2026-12-29-01';
+import { createMoney } from './money.js?v=2026-12-29-01';
 // Mêmes règles que la synchronisation (functions/) : l'état « à envoyer » est calculé ici, sans réseau.
-import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-26-01';
+import { localSyncState, sendHash } from './functions/pilotage-core.js?v=2026-12-29-01';
 
 // =============================================================
 // Données
@@ -386,6 +386,14 @@ function subscribe() {
     render();
   }, (err) => { reported = true; showError('Lecture des prestations impossible', err); }));
 
+  // Jeton GitHub : rangé dans votre base pour suivre sur tous vos appareils (téléphone, ordinateur, app installée).
+  unsubs.push(onSnapshot(query(collection(db, 'kopek_keys'), where('userId', '==', uid)), (snap) => {
+    let cloud = '';
+    snap.forEach((d) => { cloud = d.data().github || ''; });
+    const local = store(GH_TOKEN_KEY) || '';
+    if (cloud && cloud !== local) store(GH_TOKEN_KEY, cloud);
+    else if (!cloud && local && !snap.metadata.fromCache) saveToken(local);
+  }, () => {}));
   unsubs.push(onSnapshot(query(collection(db, COL_SETTINGS), where('userId', '==', uid)), (snap) => {
     snap.forEach((d) => { STATE.settings = d.data(); });
   }, (err) => showError('Lecture des coordonnées impossible', err)));
@@ -1001,6 +1009,7 @@ function syncBadge(e) {
 // que lancer les tâches de ce dépôt ; il reste sur cet appareil.
 // -------------------------------------------------------------
 const GH_TOKEN_KEY = 'kopek_github_token';
+const saveToken = (github) => setDoc(doc(db, 'kopek_keys', STATE.user.uid), { userId: STATE.user.uid, github }).catch(() => {});
 const GH_WORKFLOWS = 'https://api.github.com/repos/paperstrip/kopek/actions/workflows/';
 const GH_WORKFLOW = GH_WORKFLOWS + 'pilotage-sync.yml';
 const SYNC = { running: false, again: false, afterToken: null };
@@ -1957,11 +1966,12 @@ function bindUi() {
       return;
     }
     store(GH_TOKEN_KEY, token);
+    saveToken(token);
     $('#t-token').value = '';
     const then = SYNC.afterToken;
     SYNC.afterToken = null;
     closeModals();
-    if (then) then(); else toast('Jeton enregistré sur cet appareil');
+    if (then) then(); else toast('Jeton enregistré pour tous vos appareils');
   });
   $('#pilotage-uid-copy').addEventListener('click', (e) => copyText(STATE.user?.uid || '', e.currentTarget));
   $('#f-price').addEventListener('input', () => { FORM.priceTouched = true; refreshForm(); });
